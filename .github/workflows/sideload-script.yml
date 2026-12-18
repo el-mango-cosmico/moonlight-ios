@@ -1,0 +1,45 @@
+name: Sideload script
+
+# Checks scripts/duo-sideload.sh on Arch. There is no phone here, so the run must end
+# at the device step with the script's "no device found" exit code (7).
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+  actions: read # to list and download the build artifact
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git shellcheck github-cli libimobiledevice
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Syntax and lint
+        run: |
+          bash -n scripts/duo-sideload.sh
+          shellcheck scripts/duo-sideload.sh
+
+      - name: Run --check (as a normal user)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          useradd -m duo
+          code=0
+          # runuser keeps the environment, so GH_TOKEN never appears in arguments
+          runuser -u duo -- env HOME=/home/duo DUO_DEVICE_WAIT=5 \
+            ./scripts/duo-sideload.sh --check --skip-deps || code=$?
+          echo "exit code: $code"
+          test "$code" -eq 7
+          grep -q 'no device found' /home/duo/moonlight-build/sideload.log
