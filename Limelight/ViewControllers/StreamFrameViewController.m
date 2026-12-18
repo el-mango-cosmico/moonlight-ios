@@ -74,6 +74,8 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     
 #if !TARGET_OS_TV
     [[self revealViewController] setPrimaryViewController:self];
+    // A landscape lock picked up on iPhone Duo's outer display can stick, so ask again
+    [_duoPoseObserver refreshOrientations];
 #endif
 }
 
@@ -271,6 +273,10 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     label.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
     label.textColor = [UIColor whiteColor];
     label.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.6];
+    // Tapping the readout asks for one orientation at a time, to show why it is refused
+    label.userInteractionEnabled = YES;
+    [label addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:_duoPoseObserver
+                                                                        action:@selector(tryNextOrientation)]];
     [self.view addSubview:label];
 
     __weak typeof(self) weakSelf = self;

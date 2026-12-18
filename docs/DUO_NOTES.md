@@ -1,5 +1,17 @@
 # Duo notes
 
+## Rotation fix (2026-12-18): stream stayed sideways in laptop pose
+
+- `SWRevealViewController` (the root) now allows every orientation; UIKit's iPhone default
+  left out upside down. The app delegate still limits everything but the inner display to
+  landscape.
+- The stream screen asks UIKit for the orientations again when it appears.
+- The readout now lists each controller's orientations (P, U, L, R), the raw device
+  orientation and the last geometry request. Tap it to request portrait, upside down, then
+  everything allowed again.
+- **Not run on a device yet.** `UIRequiresFullScreen` is still set; try removing it if the
+  readout shows portrait allowed everywhere and the request is still refused.
+
 ## First device run (2026-12-18, iOS 27.4): no split
 
 - **Cause:** the app declared landscape only. iPhone Duo's inner display keeps to that by

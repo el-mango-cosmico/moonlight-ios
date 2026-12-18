@@ -29,6 +29,8 @@ import UIKit
     // For the temporary readout
     private var hingeText = "no update yet"
     private var failure = "not checked yet"
+    private var geometryText = "not requested yet"
+    private var orientationTaps = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -69,6 +71,84 @@ import UIKit
         setNeedsUpdateConstraints()
     }
 
+    /// Has UIKit re-read the supported orientations and rotate to match the device.
+    @objc func refreshOrientations() {
+        guard let window else { return }
+        if !UIDevice.current.isGeneratingDeviceOrientationNotifications {
+            // For the readout
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        }
+        if #available(iOS 16.0, *) {
+            window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            requestGeometry(delegateMask(window), name: "allowed")
+        }
+    }
+
+    /// TEMPORARY: portrait, then upside down, then back to everything allowed
+    @objc func tryNextOrientation() {
+        guard let window else { return }
+        if #available(iOS 16.0, *) {
+            let requests: [(String, UIInterfaceOrientationMask)] = [
+                ("portrait", .portrait),
+                ("upside down", .portraitUpsideDown),
+                ("allowed", delegateMask(window)),
+            ]
+            let (name, mask) = requests[orientationTaps % requests.count]
+            orientationTaps += 1
+            requestGeometry(mask, name: name)
+        }
+    }
+
+    @available(iOS 16.0, *)
+    private func requestGeometry(_ mask: UIInterfaceOrientationMask, name: String) {
+        guard let scene = window?.windowScene else { return }
+        // UIKit only calls back on failure
+        geometryText = "\(name): no error"
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { [weak self] error in
+            let message = error.localizedDescription
+            DispatchQueue.main.async {
+                self?.geometryText = "\(name): \(message)"
+            }
+        }
+    }
+
+    private func delegateMask(_ window: UIWindow) -> UIInterfaceOrientationMask {
+        let app = UIApplication.shared
+        return app.delegate?.application?(app, supportedInterfaceOrientationsFor: window) ?? .all
+    }
+
+    /// TEMPORARY: who allows which orientations (P portrait, U upside down, L and R landscape)
+    private func orientationLines(_ window: UIWindow) -> [String] {
+        func letters(_ mask: UIInterfaceOrientationMask) -> String {
+            let all: [(UIInterfaceOrientationMask, String)] = [
+                (.portrait, "P"), (.portraitUpsideDown, "U"), (.landscapeLeft, "L"), (.landscapeRight, "R"),
+            ]
+            return all.filter { mask.contains($0.0) }.map { $0.1 }.joined()
+        }
+        func line(_ role: String, _ controller: UIViewController) -> String {
+            "\(role) \(type(of: controller)): \(letters(controller.supportedInterfaceOrientations))"
+        }
+
+        var lines = ["app delegate: \(letters(delegateMask(window)))"]
+        // The stream's controller and its containers, ending at the root
+        var responder: UIResponder? = next
+        while let current = responder {
+            if let controller = current as? UIViewController {
+                lines.append(line("vc", controller))
+            }
+            responder = current.next
+        }
+        var presented = window.rootViewController?.presentedViewController
+        while let controller = presented {
+            lines.append(line("presented", controller))
+            presented = controller.presentedViewController
+        }
+        // Raw UIDeviceOrientation: how the phone is held
+        lines.append("device orientation \(UIDevice.current.orientation.rawValue)")
+        lines.append("geometry request \(geometryText)")
+        return lines
+    }
+
     /// TEMPORARY: what the tabletop check sees, shown on screen for the next device run
     @objc func readout() -> String {
         func size(_ value: CGSize) -> String {
@@ -83,6 +163,7 @@ import UIKit
             let orientation = scene.effectiveGeometry.interfaceOrientation
             lines.append("window \(size(window.bounds.size)), \(orientation.isPortrait ? "portrait" : "landscape") (\(orientation.rawValue))")
             lines.append("screen \(size(scene.screen.bounds.size)), native \(size(scene.screen.nativeBounds.size))")
+            lines += orientationLines(window)
         }
         lines.append("size class h \(sizeClass(traitCollection.horizontalSizeClass)), v \(sizeClass(traitCollection.verticalSizeClass))")
         lines.append("hinge \(hingeText)")

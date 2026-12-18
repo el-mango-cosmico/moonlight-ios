@@ -663,6 +663,18 @@ const int FrontViewPositionNone = 0xff;
 }
 
 
+#pragma mark - Orientation
+
+#if !TARGET_OS_TV
+// UIKit asks the root view controller, and its iPhone default leaves out upside down, one of
+// the directions on iPhone Duo's inner display. AppDelegate's per-window mask still decides
+// where each orientation applies.
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskAll;
+}
+#endif
+
+
 #pragma mark - StatusBar
 
 - (UIViewController *)childViewControllerForStatusBarStyle
