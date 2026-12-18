@@ -20,7 +20,7 @@
 - **Fix:** portrait is in `Limelight-Info.plist`, and `AppDelegate.m` allows it only on the
   inner display (phone idiom, regular x regular). The display-matching stream resolutions
   stay landscape. The pose check no longer waits for a hinge update.
-- **Not run on a device yet.** The text in the top-left corner during a stream is a temporary
+- **Not run on a device yet.** The text at the top of the stream is a temporary
   readout: fold the phone, screenshot it. Remove `readout()` and `addDuoReadout` afterwards.
 - Side effect: on the inner display the menus can now be portrait too.
 

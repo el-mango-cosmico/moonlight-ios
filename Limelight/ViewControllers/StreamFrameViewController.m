@@ -289,7 +289,8 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         UIView* view = strongSelf.view;
         label.text = [strongSelf->_duoPoseObserver readout];
         CGSize size = [label sizeThatFits:view.bounds.size];
-        label.frame = CGRectMake(view.safeAreaInsets.left + 8, view.safeAreaInsets.top + 8, size.width, size.height);
+        // Top centre: it takes taps, so it must not cover the on-screen shoulder buttons
+        label.frame = CGRectMake((view.bounds.size.width - size.width) / 2, view.safeAreaInsets.top + 8, size.width, size.height);
         [view bringSubviewToFront:label];
     }];
 }
