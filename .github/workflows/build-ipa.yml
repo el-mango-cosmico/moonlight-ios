@@ -19,7 +19,8 @@ permissions:
 
 jobs:
   build-ipa:
-    runs-on: macos-latest
+    # Same runner image upstream CI uses; it ships Xcode 27.1 (iOS 27.1 SDK).
+    runs-on: xcode-27
     timeout-minutes: 45
 
     steps:
