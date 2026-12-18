@@ -188,6 +188,11 @@ private final class DuoChip: UILabel {
         gamepad.swapABXY = swapABXY
     }
 
+    /// The swap button only makes sense while the owner has turned the panel
+    @objc var canSwap = false {
+        didSet { swapButton.isHidden = !canSwap }
+    }
+
     /// Lets go of every held control, for when the controls are about to move
     @objc func releaseControls() {
         gamepad.releaseAll()
@@ -230,6 +235,7 @@ private final class DuoChip: UILabel {
         keyboardButton.accessibilityLabel = "Keyboard"
         statsButton.accessibilityLabel = "Hide stats"
         swapButton.accessibilityLabel = "Swap video and controls"
+        swapButton.isHidden = !canSwap
         disconnectButton.addTarget(self, action: #selector(disconnectTapped), for: .touchUpInside)
         keyboardButton.addTarget(self, action: #selector(keyboardTapped), for: .touchUpInside)
         statsButton.addTarget(self, action: #selector(statsTapped), for: .touchUpInside)

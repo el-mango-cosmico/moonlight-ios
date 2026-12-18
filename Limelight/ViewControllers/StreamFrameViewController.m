@@ -320,6 +320,7 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     _duoPanel.contentInsets = UIEdgeInsetsMake(edges[turns], edges[(turns + 3) % 4],
                                                edges[(turns + 2) % 4], edges[(turns + 1) % 4]);
     _duoPanel.followsKeyboard = turns == 0;
+    _duoPanel.canSwap = sideways;
 }
 
 - (void)updateDuoStats {

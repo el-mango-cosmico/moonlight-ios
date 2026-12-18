@@ -8,9 +8,13 @@
 //  owner turns the layout a quarter turn itself.
 //
 //  An active division region means the device is partly open. CoreMotion gravity says
-//  laptop or book, and which half is up. Setting deviceMotionBody to this view (iOS 27.0)
-//  makes CoreMotion report gravity along this view's own axes, so nothing here has to know
-//  where the sensor is mounted relative to the window.
+//  laptop or book. Setting deviceMotionBody to this view (iOS 27.0) makes CoreMotion report
+//  gravity along this view's own axes, so nothing here has to know how the sensor's axes
+//  map to the window.
+//
+//  Gravity describes only the half that holds the motion sensor. If it runs clearly across
+//  the fold, that half is standing and gets the video. If not, that half lies flat and the
+//  video goes on the other one. Which side the sensor is on is learned while it stands.
 //
 //  APIs, checked against developer.apple.com: UIHingeInteraction(updateHandler:),
 //  UIView.reservedRegions(kind:options:), UIView.ReservedRegion.frame and .isActive,
@@ -40,13 +44,18 @@ import UIKit
     private struct Pose: Equatable {
         /// The fold is upright, so there is no half that stands up
         var book: Bool
+        /// The half holding the motion sensor is the one standing up
+        var standing: Bool
         /// The video goes on the right or bottom half instead of the left or top one
         var far: Bool
     }
 
     /// Smallest usable size of each half
     private static let minimumHalfSize: CGFloat = 200
-    private static let swapKey = "DuoSwapHalves"
+    /// Set by the swap button when gravity's left and right turn out to be reversed
+    private static let reverseKey = "DuoGravityReversed"
+    /// Which side the motion sensor's half is on, for a landscapeLeft interface
+    private static let sensorKey = "DuoSensorFar"
     private static let updateInterval: TimeInterval = 0.1
     /// Readings in a row before a new pose replaces the current one, about half a second
     private static let samplesToChange = 5
@@ -100,11 +109,34 @@ import UIKit
         }
     }
 
-    /// Puts the video on the other half, and remembers that for next time
+    /// Puts the video on the other half, and remembers what was wrong. Only for a fold that
+    /// runs top to bottom in the window; otherwise the interface has already rotated to match.
     @objc func swapHalves() {
-        let defaults = UserDefaults.standard
-        defaults.set(!defaults.bool(forKey: Self.swapKey), forKey: Self.swapKey)
+        guard var current = pose, vertical else { return }
+        current.far.toggle()
+        if current.standing {
+            // Gravity pointed the wrong way
+            let defaults = UserDefaults.standard
+            defaults.set(!defaults.bool(forKey: Self.reverseKey), forKey: Self.reverseKey)
+            sensorFar = current.far
+        } else {
+            // The sensor is in the other half
+            sensorFar = !current.far
+        }
+        pose = current
+        candidate = nil
         evaluate()
+    }
+
+    /// Whether the motion sensor's half is the right one. It is one physical half, so turning
+    /// the interface half way round moves it to the other side of the view.
+    private var sensorFar: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.sensorKey) != interfaceFlipped }
+        set { UserDefaults.standard.set(newValue != interfaceFlipped, forKey: Self.sensorKey) }
+    }
+
+    private var interfaceFlipped: Bool {
+        window?.windowScene?.effectiveGeometry.interfaceOrientation == .landscapeRight
     }
 
     // UIKit tracks reserved regions read here and calls this again when they change
@@ -146,8 +178,8 @@ import UIKit
     }
 
     /// Reads the pose from gravity. CoreMotion's y axis points up this view, x to its right.
-    /// Ambiguous readings keep what we had, and never count as a book: splitting a stream
-    /// that didn't need it is easier to live with than not splitting one that did.
+    /// Ambiguous readings never count as a book: splitting a stream that didn't need it is
+    /// easier to live with than not splitting one that did.
     private func updatePose() {
         guard let gravity else { return }
 
@@ -160,18 +192,25 @@ import UIKit
             ? along > 0.6 && along > 1.5 * abs(across)
             : along > 0.75 && along > 2 * abs(across)
 
-        // In a laptop pose the half that stands up is opposite where gravity points. A half
-        // lying nearly flat gives a small reading that says nothing.
-        var far = pose?.far ?? false
-        if across > 0.4 {
-            far = false
-        } else if across < -0.4 {
-            far = true
+        let standing = abs(across) > ((pose?.standing ?? false) ? 0.5 : 0.6)
+        let far: Bool
+        if !vertical {
+            // The interface has rotated to match, so the top half stands. Only turn over if
+            // gravity clearly says the window is upside down, as with Rotation Lock on.
+            far = across < -0.75
+        } else if standing {
+            // A standing half is opposite where gravity points
+            far = (across < 0) != UserDefaults.standard.bool(forKey: Self.reverseKey)
+        } else {
+            far = !sensorFar
         }
 
-        let next = Pose(book: book, far: far)
-        if pose == nil || next == pose {
-            pose = next
+        let next = Pose(book: book, standing: standing, far: far)
+        if pose == nil {
+            adopt(next)
+            return
+        }
+        if next == pose {
             candidate = nil
             return
         }
@@ -181,8 +220,15 @@ import UIKit
         }
         candidateCount += 1
         if candidateCount >= Self.samplesToChange {
-            pose = next
-            candidate = nil
+            adopt(next)
+        }
+    }
+
+    private func adopt(_ next: Pose) {
+        pose = next
+        candidate = nil
+        if vertical && next.standing && !next.book {
+            sensorFar = next.far
         }
     }
 
@@ -219,12 +265,14 @@ import UIKit
                 tabletop = true
                 fold = division
 
-                let swapped = UserDefaults.standard.bool(forKey: Self.swapKey)
-                let far = (pose?.far ?? false) != swapped
+                // Before the first reading: the video on the left or top half
+                let far = pose?.far ?? false
                 turns = isVertical ? (far ? 1 : 3) : (far ? 2 : 0)
 
                 let side = ["top", "right", "bottom", "left"][turns]
-                chosen = "laptop, video \(side)\(swapped ? " (swapped)" : "")"
+                let sensor = (pose?.standing ?? false) ? "up" : "flat"
+                let reversed = UserDefaults.standard.bool(forKey: Self.reverseKey)
+                chosen = "laptop, video \(side), sensor \(sensor)\(reversed ? ", reversed" : "")"
             }
 
             let reading = gravity.map { String(format: "g %+.1f %+.1f %+.1f", $0.x, $0.y, $0.z) } ?? "g none"

@@ -9,9 +9,15 @@
   no correction. A fold running left to right in the window works as before.
 - `DuoPoseObserver` reads CoreMotion gravity, only while partly folded, with
   `deviceMotionBody` set to itself (iOS 27.0) so gravity is along the view's own axes.
-  Gravity along the fold means book (full screen); otherwise split. Gravity across the fold
-  says which half is up. Unclear readings keep the last answer, or the left or top half.
-- The strip has a swap button, remembered in `DuoSwapHalves`, in case the half is wrong.
+  Gravity along the fold means book (full screen); otherwise split.
+- Gravity only describes the half with the sensor. Clearly across the fold: that half stands
+  and gets the video (and its side is remembered, `DuoSensorFar`). Not: it lies flat, so the
+  video goes on the other half. Assumed until learned: the sensor is in the left half of a
+  landscapeLeft window.
+- The turned layout has a swap button. It fixes whichever guess was wrong: the direction of
+  gravity (`DuoGravityReversed`) or the sensor's side.
+- A fold running left to right keeps the top half for video unless gravity clearly says the
+  window is upside down.
 - The one-line text at the top of the video is temporary: gravity x, y, z in view axes
   (y up) and the chosen pose. Remove `statusLine` and `_duoStatusLabel` once confirmed.
 - Known limits: in a turned layout the system keyboard and alerts still follow the interface,
