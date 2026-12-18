@@ -44,6 +44,15 @@ private enum DuoStyle {
     }
 }
 
+private final class DuoDimView: UIView {
+    var onEscape: (() -> Void)?
+
+    override func accessibilityPerformEscape() -> Bool {
+        onEscape?()
+        return true
+    }
+}
+
 private final class DuoChip: UILabel {
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -66,8 +75,13 @@ private final class DuoChip: UILabel {
         return CGSize(width: size.width + 14, height: size.height + 10)
     }
 
+    /// What the number is, for VoiceOver
+    var name = ""
+
     func show(_ value: String, warning: Bool = false, color: UIColor = DuoStyle.text) {
         text = value
+        accessibilityLabel = name
+        accessibilityValue = warning ? value + ", warning" : value
         textColor = warning ? DuoStyle.amber : color
         backgroundColor = warning ? DuoStyle.amber.withAlphaComponent(0.18) : DuoStyle.control
     }
@@ -174,7 +188,9 @@ private final class DuoChip: UILabel {
         strip.translatesAutoresizingMaskIntoConstraints = false
         addSubview(strip)
 
-        for chip in [fpsChip, latencyChip, dropChip, videoChip] {
+        for (chip, name) in [(fpsChip, "Frame rate"), (latencyChip, "Network latency"),
+                             (dropChip, "Dropped frames"), (videoChip, "Video")] {
+            chip.name = name
             chips.addArrangedSubview(chip)
         }
         chips.spacing = 6
@@ -261,7 +277,8 @@ private final class DuoChip: UILabel {
             onToggleKeyboard?()
         }
 
-        let dim = UIView()
+        let dim = DuoDimView()
+        dim.onEscape = { [weak self] in self?.dismissConfirm() }
         dim.backgroundColor = UIColor.black.withAlphaComponent(0.7)
         dim.accessibilityViewIsModal = true
         gamepad.releaseAll()
