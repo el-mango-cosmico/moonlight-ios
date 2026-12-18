@@ -30,16 +30,16 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Select newest Xcode (needs 27.1+ for iPhone Duo APIs)
+      # Use the runner's default (stable) Xcode, as upstream CI does.
+      # Fail early if it is older than 27.1, which the iPhone Duo APIs need.
+      - name: Check Xcode version (needs 27.1+)
         run: |
-          ls -d /Applications/Xcode*.app
-          XCODE=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$XCODE" ]; then
-            echo "::error::No Xcode 27.x on this runner image yet. Try a newer runs-on label."
+          xcodebuild -version
+          VER=$(xcodebuild -version | awk 'NR==1{print $2}')
+          if [ "$(printf '%s\n' 27.1 "$VER" | sort -V | head -1)" != "27.1" ]; then
+            echo "::error::Xcode $VER is older than 27.1"
             exit 1
           fi
-          sudo xcode-select -s "$XCODE/Contents/Developer"
-          xcodebuild -version
 
       - name: Download prebuilt dependencies
         run: python3 setup-deps.py
