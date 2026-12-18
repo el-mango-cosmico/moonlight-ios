@@ -1,5 +1,23 @@
 # Duo notes
 
+## Automatic laptop split without iOS rotating (2026-12-18)
+
+- On the device, the interface stayed landscape when half folded like a laptop: the fold ran
+  top to bottom in the window, so the old check refused to split.
+- Now the app turns the layout itself. With such a fold, `StreamFrameViewController` turns
+  the panel and the stream view a quarter turn (bounds, center and transform). Touches need
+  no correction. A fold running left to right in the window works as before.
+- `DuoPoseObserver` reads CoreMotion gravity, only while partly folded, with
+  `deviceMotionBody` set to itself (iOS 27.0) so gravity is along the view's own axes.
+  Gravity along the fold means book (full screen); otherwise split. Gravity across the fold
+  says which half is up. Unclear readings keep the last answer, or the left or top half.
+- The strip has a swap button, remembered in `DuoSwapHalves`, in case the half is wrong.
+- The one-line text at the top of the video is temporary: gravity x, y, z in view axes
+  (y up) and the chosen pose. Remove `statusLine` and `_duoStatusLabel` once confirmed.
+- Known limits: in a turned layout the system keyboard and alerts still follow the interface,
+  so they appear sideways.
+- **Not run on a device yet.**
+
 ## Rotation fix (2026-12-18): stream stayed sideways in laptop pose
 
 - `SWRevealViewController` (the root) now allows every orientation; UIKit's iPhone default

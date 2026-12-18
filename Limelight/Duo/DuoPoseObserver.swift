@@ -2,35 +2,61 @@
 //  DuoPoseObserver.swift
 //  Moonlight
 //
-//  Reports whether an iPhone Duo is in tabletop pose (an active, horizontal fold) and
-//  where the fold is, in this view's coordinates. A division region is only active while
-//  the device is partly open, and Apple says not to use hinge updates for layout, so the
-//  hinge is only watched for the on-screen readout.
+//  Reports whether an iPhone Duo is half folded like a laptop, where the fold is, and which
+//  way to turn the layout so the video is on the half that stands up. This does not depend
+//  on iOS rotating the interface: with a fold that runs top to bottom in the window, the
+//  owner turns the layout a quarter turn itself.
 //
-//  APIs (iOS 27.1), signatures checked against developer.apple.com/documentation/uikit:
-//    UIHingeInteraction(updateHandler:), UIHingeInteraction.Update.hinge, UIHinge.status,
-//    UIHinge.angle, UIView.reservedRegions(kind:options:) -> [UIView.ReservedRegion],
-//    .frame, .isActive, .includeInactive
+//  An active division region means the device is partly open. CoreMotion gravity says
+//  laptop or book, and which half is up. Setting deviceMotionBody to this view (iOS 27.0)
+//  makes CoreMotion report gravity along this view's own axes, so nothing here has to know
+//  where the sensor is mounted relative to the window.
+//
+//  APIs, checked against developer.apple.com: UIHingeInteraction(updateHandler:),
+//  UIView.reservedRegions(kind:options:), UIView.ReservedRegion.frame and .isActive,
+//  CMMotionManager.deviceMotionBody, CMDeviceMotion.gravity
 //
 
+import CoreMotion
 import UIKit
 
-/// An invisible view that must fill the view whose layout depends on the pose.
+/// An invisible view that must fill the view whose layout depends on the pose, and must
+/// never be transformed itself, because gravity is measured along its axes.
 @objc final class DuoPoseObserver: UIView {
     @objc private(set) var isTabletop = false
     /// The fold, including the system's margins. Zero when not in tabletop pose.
     @objc private(set) var foldFrame = CGRect.zero
-    /// Called on the main queue after `isTabletop` or `foldFrame` changes.
+    /// Quarter turns clockwise that put the video at the top of the layout on the right half:
+    /// 0 top, 1 right, 2 bottom, 3 left.
+    @objc private(set) var videoTurns = 0
+    /// Gravity and the chosen pose, nil unless the device is partly folded
+    @objc private(set) var statusLine: String?
+    /// Called on the main queue after `isTabletop`, `foldFrame` or `videoTurns` changes
     @objc var onChange: (() -> Void)?
+    /// Called on the main queue after `statusLine` changes
+    @objc var onStatus: (() -> Void)?
 
-    /// Smallest usable height above and below the fold.
-    private static let minimumHalfHeight: CGFloat = 200
+    /// What gravity says about a partly folded device
+    private struct Pose: Equatable {
+        /// The fold is upright, so there is no half that stands up
+        var book: Bool
+        /// The video goes on the right or bottom half instead of the left or top one
+        var far: Bool
+    }
 
-    // For the temporary readout
-    private var hingeText = "no update yet"
-    private var failure = "not checked yet"
-    private var geometryText = "not requested yet"
-    private var orientationTaps = 0
+    /// Smallest usable size of each half
+    private static let minimumHalfSize: CGFloat = 200
+    private static let swapKey = "DuoSwapHalves"
+    private static let updateInterval: TimeInterval = 0.1
+    /// Readings in a row before a new pose replaces the current one, about half a second
+    private static let samplesToChange = 5
+
+    private let motion = CMMotionManager()
+    private var gravity: CMAcceleration?
+    private var vertical = false
+    private var pose: Pose?
+    private var candidate: Pose?
+    private var candidateCount = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -39,23 +65,10 @@ import UIKit
         autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
         if #available(iOS 27.1, *) {
-            addInteraction(UIHingeInteraction { [weak self] _, update in
-                guard let self else { return }
-                // hinge is nil on hardware without one
-                if let hinge = update.hinge {
-                    let status: String
-                    switch hinge.status {
-                    case .closed: status = "closed"
-                    case .partiallyOpen: status = "partiallyOpen"
-                    case .fullyOpen: status = "fullyOpen"
-                    default: status = "unknown"
-                    }
-                    self.hingeText = "\(status), \(Int((hinge.angle * 180 / .pi).rounded())) deg"
-                } else {
-                    self.hingeText = "nil"
-                }
-                self.setNeedsUpdateConstraints()
-                self.setNeedsLayout()
+            // Apple says not to lay out from hinge updates, so they only trigger a new pass
+            addInteraction(UIHingeInteraction { [weak self] _, _ in
+                self?.setNeedsUpdateConstraints()
+                self?.setNeedsLayout()
             })
         }
     }
@@ -68,120 +81,30 @@ import UIKit
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil {
+            setMotionActive(false)
+        }
         setNeedsUpdateConstraints()
     }
 
-    /// Has UIKit re-read the supported orientations and rotate to match the device.
+    /// Has UIKit re-read the supported orientations. A landscape lock picked up on the outer
+    /// display can otherwise stick on the inner one.
     @objc func refreshOrientations() {
-        guard let window else { return }
-        if !UIDevice.current.isGeneratingDeviceOrientationNotifications {
-            // For the readout
-            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-        }
+        guard let window, let scene = window.windowScene else { return }
         if #available(iOS 16.0, *) {
             window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-            requestGeometry(delegateMask(window), name: "allowed")
+            let app = UIApplication.shared
+            let mask = app.delegate?.application?(app, supportedInterfaceOrientationsFor: window) ?? .all
+            // A refusal is fine: the layout does not depend on the interface rotating
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
         }
     }
 
-    /// TEMPORARY: portrait, then upside down, then back to everything allowed
-    @objc func tryNextOrientation() {
-        guard let window else { return }
-        if #available(iOS 16.0, *) {
-            let requests: [(String, UIInterfaceOrientationMask)] = [
-                ("portrait", .portrait),
-                ("upside down", .portraitUpsideDown),
-                ("allowed", delegateMask(window)),
-            ]
-            let (name, mask) = requests[orientationTaps % requests.count]
-            orientationTaps += 1
-            requestGeometry(mask, name: name)
-        }
-    }
-
-    @available(iOS 16.0, *)
-    private func requestGeometry(_ mask: UIInterfaceOrientationMask, name: String) {
-        guard let scene = window?.windowScene else { return }
-        // UIKit only calls back on failure
-        geometryText = "\(name): no error"
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { [weak self] error in
-            let message = error.localizedDescription
-            DispatchQueue.main.async {
-                self?.geometryText = "\(name): \(message)"
-            }
-        }
-    }
-
-    private func delegateMask(_ window: UIWindow) -> UIInterfaceOrientationMask {
-        let app = UIApplication.shared
-        return app.delegate?.application?(app, supportedInterfaceOrientationsFor: window) ?? .all
-    }
-
-    /// TEMPORARY: who allows which orientations (P portrait, U upside down, L and R landscape)
-    private func orientationLines(_ window: UIWindow) -> [String] {
-        func letters(_ mask: UIInterfaceOrientationMask) -> String {
-            let all: [(UIInterfaceOrientationMask, String)] = [
-                (.portrait, "P"), (.portraitUpsideDown, "U"), (.landscapeLeft, "L"), (.landscapeRight, "R"),
-            ]
-            return all.filter { mask.contains($0.0) }.map { $0.1 }.joined()
-        }
-        func line(_ role: String, _ controller: UIViewController) -> String {
-            "\(role) \(type(of: controller)): \(letters(controller.supportedInterfaceOrientations))"
-        }
-
-        var lines = ["app delegate: \(letters(delegateMask(window)))"]
-        // The stream's controller and its containers, ending at the root
-        var responder: UIResponder? = next
-        while let current = responder {
-            if let controller = current as? UIViewController {
-                lines.append(line("vc", controller))
-            }
-            responder = current.next
-        }
-        var presented = window.rootViewController?.presentedViewController
-        while let controller = presented {
-            lines.append(line("presented", controller))
-            presented = controller.presentedViewController
-        }
-        // Raw UIDeviceOrientation: how the phone is held
-        lines.append("device orientation \(UIDevice.current.orientation.rawValue)")
-        lines.append("geometry request \(geometryText)")
-        return lines
-    }
-
-    /// TEMPORARY: what the tabletop check sees, shown on screen for the next device run
-    @objc func readout() -> String {
-        func size(_ value: CGSize) -> String {
-            "\(Int(value.width.rounded()))x\(Int(value.height.rounded()))"
-        }
-        func sizeClass(_ value: UIUserInterfaceSizeClass) -> String {
-            value == .regular ? "regular" : value == .compact ? "compact" : "unspecified"
-        }
-
-        var lines = ["view \(size(bounds.size))"]
-        if let window, let scene = window.windowScene {
-            let orientation = scene.effectiveGeometry.interfaceOrientation
-            lines.append("window \(size(window.bounds.size)), \(orientation.isPortrait ? "portrait" : "landscape") (\(orientation.rawValue))")
-            lines.append("screen \(size(scene.screen.bounds.size)), native \(size(scene.screen.nativeBounds.size))")
-            lines += orientationLines(window)
-        }
-        lines.append("size class h \(sizeClass(traitCollection.horizontalSizeClass)), v \(sizeClass(traitCollection.verticalSizeClass))")
-        lines.append("hinge \(hingeText)")
-        if #available(iOS 27.1, *) {
-            let kinds: [(String, UIView.ReservedRegion.Kind)] = [("division", .division), ("occlusion", .occlusion)]
-            for (name, kind) in kinds {
-                let regions = reservedRegions(kind: kind, options: .includeInactive)
-                if regions.isEmpty {
-                    lines.append("\(name): none")
-                }
-                for region in regions {
-                    let frame = region.frame
-                    lines.append("\(name) \(region.isActive ? "active" : "inactive") x \(Int(frame.minX)) y \(Int(frame.minY)) \(size(frame.size))")
-                }
-            }
-        }
-        lines.append(isTabletop ? "tabletop YES" : "tabletop NO: \(failure)")
-        return lines.joined(separator: "\n")
+    /// Puts the video on the other half, and remembers that for next time
+    @objc func swapHalves() {
+        let defaults = UserDefaults.standard
+        defaults.set(!defaults.bool(forKey: Self.swapKey), forKey: Self.swapKey)
+        evaluate()
     }
 
     // UIKit tracks reserved regions read here and calls this again when they change
@@ -195,36 +118,136 @@ import UIKit
         evaluate()
     }
 
+    private func setMotionActive(_ active: Bool) {
+        guard active != motion.isDeviceMotionActive else { return }
+
+        if !active {
+            motion.stopDeviceMotionUpdates()
+            if #available(iOS 27.0, *) {
+                motion.deviceMotionBody = nil
+            }
+            gravity = nil
+            pose = nil
+            candidate = nil
+            return
+        }
+
+        guard motion.isDeviceMotionAvailable else { return }
+        if #available(iOS 27.0, *) {
+            motion.deviceMotionBody = self
+        }
+        motion.deviceMotionUpdateInterval = Self.updateInterval
+        motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
+            guard let self, let data, self.motion.isDeviceMotionActive else { return }
+            self.gravity = data.gravity
+            self.updatePose()
+            self.evaluate()
+        }
+    }
+
+    /// Reads the pose from gravity. CoreMotion's y axis points up this view, x to its right.
+    /// Ambiguous readings keep what we had, and never count as a book: splitting a stream
+    /// that didn't need it is easier to live with than not splitting one that did.
+    private func updatePose() {
+        guard let gravity else { return }
+
+        // Along the fold, and across it towards the right or bottom half
+        let along = abs(vertical ? gravity.y : gravity.x)
+        let across = vertical ? gravity.x : -gravity.y
+
+        let wasBook = pose?.book ?? false
+        let book = wasBook
+            ? along > 0.6 && along > 1.5 * abs(across)
+            : along > 0.75 && along > 2 * abs(across)
+
+        // In a laptop pose the half that stands up is opposite where gravity points. A half
+        // lying nearly flat gives a small reading that says nothing.
+        var far = pose?.far ?? false
+        if across > 0.4 {
+            far = false
+        } else if across < -0.4 {
+            far = true
+        }
+
+        let next = Pose(book: book, far: far)
+        if pose == nil || next == pose {
+            pose = next
+            candidate = nil
+            return
+        }
+        if next != candidate {
+            candidate = next
+            candidateCount = 0
+        }
+        candidateCount += 1
+        if candidateCount >= Self.samplesToChange {
+            pose = next
+            candidate = nil
+        }
+    }
+
     private func evaluate() {
-        var fold = CGRect.zero
-        var failed = "needs iOS 27.1"
+        var division: CGRect?
         if #available(iOS 27.1, *) {
             // Read on every pass, so UIKit tracks the regions and calls us when they change
-            let active = reservedRegions(kind: .division).filter { $0.isActive }
-            // A horizontal fold is wider than it is tall
-            fold = active.first { $0.frame.width > $0.frame.height }?.frame ?? .zero
-            failed = active.isEmpty ? "no active division region" : "the fold is vertical"
+            division = reservedRegions(kind: .division).first { $0.isActive }?.frame
         }
 
-        var tabletop = !fold.isEmpty
-        if tabletop {
-            let above = fold.minY
-            let below = bounds.height - fold.maxY
-            tabletop = above >= Self.minimumHalfHeight && below >= Self.minimumHalfHeight
-            failed = tabletop ? "" : "\(Int(above)) pt above and \(Int(below)) pt below the fold, need \(Int(Self.minimumHalfHeight))"
-        }
-        failure = failed
-        if !tabletop {
-            fold = .zero
+        var tabletop = false
+        var fold = CGRect.zero
+        var turns = videoTurns
+        var status: String?
+
+        if let division, window != nil {
+            let isVertical = division.height > division.width
+            if isVertical != vertical {
+                // The interface rotated, so the halves are now somewhere else
+                vertical = isVertical
+                pose = nil
+                candidate = nil
+                updatePose()
+            }
+            setMotionActive(true)
+
+            let before = isVertical ? division.minX : division.minY
+            let after = isVertical ? bounds.width - division.maxX : bounds.height - division.maxY
+            let book = pose?.book ?? false
+            var chosen = book ? "book, full screen" : "halves too small, full screen"
+
+            if !book && before >= Self.minimumHalfSize && after >= Self.minimumHalfSize {
+                tabletop = true
+                fold = division
+
+                let swapped = UserDefaults.standard.bool(forKey: Self.swapKey)
+                let far = (pose?.far ?? false) != swapped
+                turns = isVertical ? (far ? 1 : 3) : (far ? 2 : 0)
+
+                let side = ["top", "right", "bottom", "left"][turns]
+                chosen = "laptop, video \(side)\(swapped ? " (swapped)" : "")"
+            }
+
+            let reading = gravity.map { String(format: "g %+.1f %+.1f %+.1f", $0.x, $0.y, $0.z) } ?? "g none"
+            status = "\(reading) · \(chosen)"
+        } else {
+            setMotionActive(false)
         }
 
-        guard tabletop != isTabletop || fold != foldFrame else { return }
+        let layoutChanged = tabletop != isTabletop || fold != foldFrame || turns != videoTurns
+        let statusChanged = status != statusLine
+        guard layoutChanged || statusChanged else { return }
         isTabletop = tabletop
         foldFrame = fold
+        videoTurns = turns
+        statusLine = status
 
         // Don't change the layout from inside a layout or constraint pass
         DispatchQueue.main.async { [weak self] in
-            self?.onChange?()
+            if layoutChanged {
+                self?.onChange?()
+            }
+            if statusChanged {
+                self?.onStatus?()
+            }
         }
     }
 }

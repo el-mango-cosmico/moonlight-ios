@@ -3,7 +3,8 @@
 //  Moonlight
 //
 //  The tabletop layout of an iPhone Duo stream: video above the fold; below it a status
-//  strip and controls.
+//  strip and controls. "Above" is in this view's own coordinates. The owner turns the whole
+//  view when the fold runs top to bottom in the window.
 //
 
 import AVFoundation
@@ -100,13 +101,32 @@ private final class DuoChip: UILabel {
     /// The fold in this view's coordinates
     @objc var foldFrame = CGRect.zero {
         didSet {
+            guard foldFrame != oldValue else { return }
             stripTop.constant = foldFrame.maxY + Self.foldMargin
             setNeedsLayout()
         }
     }
 
+    /// The window's safe area, turned into this view's coordinates. UIKit's own safe area
+    /// insets can't be relied on in a turned view.
+    @objc var contentInsets = UIEdgeInsets.zero {
+        didSet {
+            guard contentInsets != oldValue else { return }
+            stripLeading.constant = contentInsets.left
+            stripTrailing.constant = -contentInsets.right
+            setNeedsLayout()
+        }
+    }
+
+    /// Whether the strip moves up out of the keyboard's way. Off in a turned view, where
+    /// the keyboard comes in from a side.
+    @objc var followsKeyboard = true {
+        didSet { stripAboveKeyboard.isActive = followsKeyboard }
+    }
+
     @objc var onDisconnect: (() -> Void)?
     @objc var onToggleKeyboard: (() -> Void)?
+    @objc var onSwapHalves: (() -> Void)?
     /// Asks the owner to call `showStats`, about once a second
     @objc var onStatsNeeded: (() -> Void)?
 
@@ -115,11 +135,15 @@ private final class DuoChip: UILabel {
 
     private let strip = UIView()
     private var stripTop: NSLayoutConstraint!
+    private var stripLeading: NSLayoutConstraint!
+    private var stripTrailing: NSLayoutConstraint!
+    private var stripAboveKeyboard: NSLayoutConstraint!
     private let disconnectButton = DuoStyle.button(symbol: "power", title: "Disconnect",
                                                    tint: DuoStyle.danger,
                                                    border: DuoStyle.danger.withAlphaComponent(0.6))
     private let keyboardButton = DuoStyle.button(symbol: "keyboard", title: nil, tint: DuoStyle.text)
     private let statsButton = DuoStyle.button(symbol: "chart.bar", title: nil, tint: DuoStyle.text)
+    private let swapButton = DuoStyle.button(symbol: "arrow.up.arrow.down", title: nil, tint: DuoStyle.text)
     private let fpsChip = DuoChip()
     private let latencyChip = DuoChip()
     private let dropChip = DuoChip()
@@ -164,6 +188,11 @@ private final class DuoChip: UILabel {
         gamepad.swapABXY = swapABXY
     }
 
+    /// Lets go of every held control, for when the controls are about to move
+    @objc func releaseControls() {
+        gamepad.releaseAll()
+    }
+
     /// Where the video goes: aspect-fit and centred above the fold
     @objc func videoFrame(in bounds: CGRect) -> CGRect {
         let above = CGRect(x: bounds.minX, y: bounds.minY,
@@ -200,25 +229,30 @@ private final class DuoChip: UILabel {
         disconnectButton.accessibilityLabel = "Disconnect"
         keyboardButton.accessibilityLabel = "Keyboard"
         statsButton.accessibilityLabel = "Hide stats"
+        swapButton.accessibilityLabel = "Swap video and controls"
         disconnectButton.addTarget(self, action: #selector(disconnectTapped), for: .touchUpInside)
         keyboardButton.addTarget(self, action: #selector(keyboardTapped), for: .touchUpInside)
         statsButton.addTarget(self, action: #selector(statsTapped), for: .touchUpInside)
+        swapButton.addTarget(self, action: #selector(swapTapped), for: .touchUpInside)
 
-        for view in [disconnectButton, chips, keyboardButton, statsButton] as [UIView] {
+        for view in [disconnectButton, chips, swapButton, keyboardButton, statsButton] as [UIView] {
             strip.addSubview(view)
         }
 
         // The strip sits just under the fold, and moves up if the keyboard needs the room
         stripTop = strip.topAnchor.constraint(equalTo: topAnchor)
         stripTop.priority = .defaultHigh
+        stripLeading = strip.leadingAnchor.constraint(equalTo: leadingAnchor)
+        stripTrailing = strip.trailingAnchor.constraint(equalTo: trailingAnchor)
+        stripAboveKeyboard = strip.bottomAnchor.constraint(lessThanOrEqualTo: keyboardLayoutGuide.topAnchor)
         let chipsCentered = chips.centerXAnchor.constraint(equalTo: strip.centerXAnchor)
         chipsCentered.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
             stripTop,
-            strip.bottomAnchor.constraint(lessThanOrEqualTo: keyboardLayoutGuide.topAnchor),
-            strip.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
-            strip.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
+            stripAboveKeyboard,
+            stripLeading,
+            stripTrailing,
             strip.heightAnchor.constraint(equalToConstant: Self.stripHeight),
 
             disconnectButton.leadingAnchor.constraint(equalTo: strip.leadingAnchor, constant: 12),
@@ -236,11 +270,20 @@ private final class DuoChip: UILabel {
             keyboardButton.widthAnchor.constraint(equalToConstant: 44),
             keyboardButton.heightAnchor.constraint(equalToConstant: 44),
 
+            swapButton.trailingAnchor.constraint(equalTo: keyboardButton.leadingAnchor, constant: -8),
+            swapButton.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            swapButton.widthAnchor.constraint(equalToConstant: 44),
+            swapButton.heightAnchor.constraint(equalToConstant: 44),
+
             chipsCentered,
             chips.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
             chips.leadingAnchor.constraint(greaterThanOrEqualTo: disconnectButton.trailingAnchor, constant: 8),
-            chips.trailingAnchor.constraint(lessThanOrEqualTo: keyboardButton.leadingAnchor, constant: -8),
+            chips.trailingAnchor.constraint(lessThanOrEqualTo: swapButton.leadingAnchor, constant: -8),
         ])
+    }
+
+    @objc private func swapTapped() {
+        onSwapHalves?()
     }
 
     @objc private func keyboardTapped() {
@@ -321,7 +364,7 @@ private final class DuoChip: UILabel {
             width,
             card.widthAnchor.constraint(lessThanOrEqualTo: dim.widthAnchor, constant: -32),
             card.centerXAnchor.constraint(equalTo: dim.centerXAnchor),
-            card.bottomAnchor.constraint(equalTo: dim.safeAreaLayoutGuide.bottomAnchor, constant: -24),
+            card.bottomAnchor.constraint(equalTo: dim.bottomAnchor, constant: -24 - contentInsets.bottom),
             keep.heightAnchor.constraint(equalToConstant: 44),
         ])
         setNeedsLayout()
@@ -372,10 +415,10 @@ private final class DuoChip: UILabel {
         confirmView?.frame = lower
 
         let padTop = top + Self.stripHeight
-        gamepad.frame = CGRect(x: safeAreaInsets.left,
+        gamepad.frame = CGRect(x: contentInsets.left,
                                y: padTop,
-                               width: max(0, bounds.width - safeAreaInsets.left - safeAreaInsets.right),
-                               height: max(0, bounds.height - safeAreaInsets.bottom - padTop))
+                               width: max(0, bounds.width - contentInsets.left - contentInsets.right),
+                               height: max(0, bounds.height - contentInsets.bottom - padTop))
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {

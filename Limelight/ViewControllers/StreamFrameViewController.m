@@ -65,6 +65,7 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     // iPhone Duo tabletop layout. The panel is only in the view while in tabletop.
     DuoPoseObserver *_duoPoseObserver;
     DuoControlPanel *_duoPanel;
+    UILabel *_duoStatusLabel;
 #endif
 }
 
@@ -257,42 +258,68 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         [weakSelf updateDuoStats];
     };
 
+    // One small line, only while partly folded, to check the pose on a device. It takes no
+    // touches and sits at the top of the video, away from the controls.
+    _duoStatusLabel = [[UILabel alloc] init];
+    _duoStatusLabel.font = [UIFont monospacedSystemFontOfSize:9 weight:UIFontWeightRegular];
+    _duoStatusLabel.textColor = [UIColor colorWithWhite:1 alpha:0.7];
+    _duoStatusLabel.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.5];
+    _duoStatusLabel.hidden = YES;
+    _duoStatusLabel.isAccessibilityElement = NO;
+    [self.view addSubview:_duoStatusLabel];
+
     _duoPoseObserver = [[DuoPoseObserver alloc] initWithFrame:self.view.bounds];
     _duoPoseObserver.onChange = ^{
         [weakSelf duoPoseChanged];
     };
+    _duoPoseObserver.onStatus = ^{
+        [weakSelf duoStatusChanged];
+    };
     [self.view insertSubview:_duoPoseObserver atIndex:0];
 
-    [self addDuoReadout];
+    __weak DuoPoseObserver* weakObserver = _duoPoseObserver;
+    _duoPanel.onSwapHalves = ^{
+        [weakObserver swapHalves];
+    };
 }
 
-// TEMPORARY: what the Duo layout sees, for the next device run. Remove once tabletop works.
-- (void)addDuoReadout {
-    UILabel* label = [[UILabel alloc] init];
-    label.numberOfLines = 0;
-    label.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
-    label.textColor = [UIColor whiteColor];
-    label.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.6];
-    // Tapping the readout asks for one orientation at a time, to show why it is refused
-    label.userInteractionEnabled = YES;
-    [label addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:_duoPoseObserver
-                                                                        action:@selector(tryNextOrientation)]];
-    [self.view addSubview:label];
+- (void)duoStatusChanged {
+    _duoStatusLabel.text = _duoPoseObserver.statusLine;
+    _duoStatusLabel.hidden = _duoStatusLabel.text.length == 0;
+    [self.view bringSubviewToFront:_duoStatusLabel];
+    [self.view setNeedsLayout];
+}
 
-    __weak typeof(self) weakSelf = self;
-    [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer* timer) {
-        StreamFrameViewController* strongSelf = weakSelf;
-        if (strongSelf == nil) {
-            [timer invalidate];
-            return;
-        }
-        UIView* view = strongSelf.view;
-        label.text = [strongSelf->_duoPoseObserver readout];
-        CGSize size = [label sizeThatFits:view.bounds.size];
-        // Top centre: it takes taps, so it must not cover the on-screen shoulder buttons
-        label.frame = CGRectMake((view.bounds.size.width - size.width) / 2, view.safeAreaInsets.top + 8, size.width, size.height);
-        [view bringSubviewToFront:label];
-    }];
+// The panel lays out top to bottom. When the fold runs top to bottom in the window instead,
+// turn the whole panel a quarter turn, so its top lands on the half that stands up.
+- (void)layoutDuoPanel {
+    // Quarter turns clockwise
+    static const CGAffineTransform rotations[] = {
+        {1, 0, 0, 1, 0, 0}, {0, 1, -1, 0, 0, 0}, {-1, 0, 0, -1, 0, 0}, {0, -1, 1, 0, 0, 0},
+    };
+    NSInteger turns = _duoPoseObserver.videoTurns;
+    CGRect bounds = self.view.bounds;
+
+    if (!CGAffineTransformEqualToTransform(_duoPanel.transform, rotations[turns])) {
+        // The controls are about to move from under any fingers holding them
+        [_duoPanel releaseControls];
+        _duoPanel.transform = rotations[turns];
+    }
+
+    // Set bounds and center, as a frame is undefined under a transform
+    BOOL sideways = turns % 2 != 0;
+    _duoPanel.bounds = CGRectMake(0, 0,
+                                  sideways ? bounds.size.height : bounds.size.width,
+                                  sideways ? bounds.size.width : bounds.size.height);
+    _duoPanel.center = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+    _duoPanel.foldFrame = [_duoPanel convertRect:_duoPoseObserver.foldFrame fromView:self.view];
+
+    // The view's edges clockwise from the top. The panel's top edge is the one "turns" along.
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    CGFloat edges[] = {safe.top, safe.right, safe.bottom, safe.left};
+    _duoPanel.contentInsets = UIEdgeInsetsMake(edges[turns], edges[(turns + 3) % 4],
+                                               edges[(turns + 2) % 4], edges[(turns + 1) % 4]);
+    _duoPanel.followsKeyboard = turns == 0;
 }
 
 - (void)updateDuoStats {
@@ -317,10 +344,10 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     BOOL tabletop = _duoPoseObserver.isTabletop;
 
     if (tabletop) {
-        _duoPanel.foldFrame = _duoPoseObserver.foldFrame;
         if (_duoPanel.superview == nil) {
-            _duoPanel.frame = self.view.bounds;
+            // viewDidLayoutSubviews sizes and turns it
             [self.view addSubview:_duoPanel];
+            [self.view bringSubviewToFront:_duoStatusLabel];
         }
     }
     else {
@@ -336,10 +363,8 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     // Nothing is drawn over the video in tabletop
     _overlayView.hidden = tabletop || _overlayView.text.length == 0;
 
+    // Not animated: a quarter turn would spin the video and controls around
     [self.view setNeedsLayout];
-    [UIView animateWithDuration:0.25 animations:^{
-        [self.view layoutIfNeeded];
-    }];
 }
 #endif
 
@@ -351,30 +376,70 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     // filling it. The StreamView will adapt the video and on-screen controls.
     CGRect bounds = self.view.bounds;
 
-    // The stream fills our view, except in iPhone Duo tabletop pose
-    CGRect area = bounds;
+    // The stream fills our view, except in iPhone Duo tabletop pose, where it sits above
+    // the fold and is turned along with the panel. The area is described by its size, its
+    // center in our view and its transform, as a frame is undefined under a transform.
+    CGSize areaSize = bounds.size;
+    CGPoint areaCenter = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+    CGAffineTransform turn = CGAffineTransformIdentity;
 #if !TARGET_OS_TV
     if (_duoPanel.superview != nil) {
-        _duoPanel.frame = bounds;
-        area = [_duoPanel videoFrameIn:bounds];
+        [self layoutDuoPanel];
+        CGRect video = [_duoPanel videoFrameIn:_duoPanel.bounds];
+        areaSize = video.size;
+        areaCenter = [self.view convertPoint:CGPointMake(CGRectGetMidX(video), CGRectGetMidY(video))
+                                    fromView:_duoPanel];
+        turn = _duoPanel.transform;
     }
 #endif
 
-    if (_scrollView != nil) {
-        if (!CGRectEqualToRect(_scrollView.frame, area)) {
-            [_scrollView setZoomScale:1.0f animated:NO];
-            _scrollView.frame = area;
-            _streamView.frame = CGRectMake(0, 0, area.size.width, area.size.height);
-            _scrollView.contentSize = area.size;
+    // Touches need no correction: locationInView: already accounts for the transform
+    UIView* stream = _scrollView != nil ? (UIView*)_scrollView : (UIView*)_streamView;
+    if (!CGSizeEqualToSize(stream.bounds.size, areaSize) ||
+        !CGPointEqualToPoint(stream.center, areaCenter) ||
+        !CGAffineTransformEqualToTransform(stream.transform, turn)) {
+        [_scrollView setZoomScale:1.0f animated:NO];
+        stream.transform = turn;
+        stream.bounds = CGRectMake(0, 0, areaSize.width, areaSize.height);
+        stream.center = areaCenter;
+        if (_scrollView != nil) {
+            _streamView.frame = CGRectMake(0, 0, areaSize.width, areaSize.height);
+            _scrollView.contentSize = areaSize;
         }
     }
-    else if (!CGRectEqualToRect(_streamView.frame, area)) {
-        _streamView.frame = area;
-    }
 
-    _stageLabel.center = CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area));
-    _spinner.center = CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area) - _stageLabel.frame.size.height - _spinner.frame.size.height);
-    _tipLabel.center = CGPointMake(CGRectGetMidX(area), area.origin.y + area.size.height * 0.9);
+    // A point given relative to the middle of the area, as the user sees it
+    CGPoint (^inArea)(CGFloat) = ^(CGFloat below) {
+        CGPoint offset = CGPointApplyAffineTransform(CGPointMake(0, below), turn);
+        return CGPointMake(areaCenter.x + offset.x, areaCenter.y + offset.y);
+    };
+    _stageLabel.transform = turn;
+    _spinner.transform = turn;
+    _tipLabel.transform = turn;
+    _stageLabel.center = inArea(0);
+    _spinner.center = inArea(-_stageLabel.bounds.size.height - _spinner.bounds.size.height);
+    _tipLabel.center = inArea(areaSize.height * 0.4);
+
+#if !TARGET_OS_TV
+    if (!_duoStatusLabel.hidden) {
+        CGSize size = _duoStatusLabel.intrinsicContentSize;
+        _duoStatusLabel.bounds = CGRectMake(0, 0, size.width, size.height);
+        _duoStatusLabel.transform = turn;
+        if (_duoPanel.superview != nil) {
+            CGPoint top = CGPointMake(CGRectGetMidX(_duoPanel.bounds),
+                                      _duoPanel.contentInsets.top + 2 + size.height / 2);
+            _duoStatusLabel.center = [self.view convertPoint:top fromView:_duoPanel];
+        }
+        else {
+            // Full screen (book pose): the top middle is clear of the on-screen controls.
+            // Go under the stats or warning text if that is showing.
+            CGFloat top = MAX(self.view.safeAreaInsets.top,
+                              _overlayView.hidden ? 0 : CGRectGetMaxY(_overlayView.frame));
+            _duoStatusLabel.center = CGPointMake(CGRectGetMidX(bounds), top + 2 + size.height / 2);
+        }
+    }
+#endif
+
     if (_overlayView != nil) {
         _overlayView.center = CGPointMake(bounds.size.width / 2, _overlayView.frame.size.height / 2);
     }
@@ -665,7 +730,8 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         NSString* titleCase = [[[lowerCase substringToIndex:1] uppercaseString] stringByAppendingString:[lowerCase substringFromIndex:1]];
         [self->_stageLabel setText:titleCase];
         [self->_stageLabel sizeToFit];
-        self->_stageLabel.center = CGPointMake(self.view.frame.size.width / 2, self->_stageLabel.center.y);
+        // viewDidLayoutSubviews centres it, which follows the Duo layout
+        [self.view setNeedsLayout];
     });
 }
 
