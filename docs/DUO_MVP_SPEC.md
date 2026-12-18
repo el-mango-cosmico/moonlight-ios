@@ -163,16 +163,50 @@ Rules:
   Push the branch so the workflow builds Moonlight-unsigned.ipa; fix any build errors it reports.
 - Do not rename the workflow, the branch, or the Moonlight-unsigned-ipa artifact: my sideload
   steps in the spec depend on those names. It runs on the xcode-27 runner with Xcode 27.1.
-- Before step 4, stop and show me the plan for the layout switch. Ask before any change
-  outside the files in the codebase map.
+- You are running unattended overnight; I can't answer questions. Don't stop to ask. Before
+  step 4, write your plan for the layout switch to docs/DUO_NOTES.md, then continue. Record
+  every assumption and decision there. Don't change files outside the codebase map, except
+  the script and workflow below; if something seems to need it, skip it and note why.
+- After the app steps, write scripts/duo-sideload.sh and .github/workflows/sideload-script.yml
+  exactly as the spec's "The morning script" section says, and make that workflow pass.
 
-When done: list what you changed per file, which acceptance criteria you could not verify
-without a device, and anything you were unsure about.
+When done, put a summary at the top of docs/DUO_NOTES.md: what changed per file, the
+last green build run, which acceptance criteria need the device, and anything you were
+unsure about. Finish with the exact command for me to run in the morning.
 ```
 
 ## Sideloading on Arch Linux
 
 Every push to `duo-layout` builds Moonlight-unsigned.ipa on GitHub Actions in about 2 minutes. You install it from Arch over USB with Impactor, which signs it with your Apple ID. Once SideStore is on the phone, later installs and the weekly refresh need no computer at all.
+
+### The morning script: scripts/duo-sideload.sh
+
+The coding agent writes one Bash script that does everything below in a single run: `./scripts/duo-sideload.sh` from the repo on Arch. The manual steps further down stay as the fallback.
+
+What it does, in order:
+
+1. Preflight: confirms it’s on Arch (`/etc/arch-release`), not run as root, and has internet.
+2. Dependencies: checks for `usbmuxd`, `libimobiledevice`, `github-cli`, `flatpak` and Impactor. Lists what’s missing, asks once (y/N), then installs with `pacman -S --needed` and from Flathub only. Enables `usbmuxd`.
+3. GitHub: runs `gh auth status`; if not signed in, starts `gh auth login` and waits.
+4. Build: downloads the newest successful `Moonlight-unsigned-ipa` from `duo-layout` into `~/moonlight-build` and verifies the SHA-256. Stops if the check fails.
+5. Device: waits up to 2 minutes for the Duo over USB (`idevice_id -l`), telling you to unlock and tap Trust. Reads the iOS version and warns if Developer Mode looks off.
+6. Install: signs and installs the .ipa with Impactor’s command-line tool (plumesign) if its documented options allow it; you type the Apple ID password and 2FA code into that tool’s own prompt. Otherwise it opens the Impactor app with the .ipa path printed, ready to click Install.
+7. Finish: prints the one-time Trust step on the phone and the date the 7-day install expires.
+
+Flags: `--check` runs steps 1 to 5 and changes nothing (no installs, no sideload); `--skip-deps`; `--ipa <file>` to install a local file; `-h` for help.
+
+Rules for the script:
+
+- `set -euo pipefail`, clear step headers, a non-zero exit code on any failure, and a log at `~/moonlight-build/sideload.log`.
+- Never stores, logs, echoes or passes on the Apple ID password or 2FA code; no credentials in variables, files or arguments.
+- `sudo` only for pacman and systemctl. No `curl | bash`, no AUR helpers, no downloads from anywhere but GitHub (via gh) and Flathub.
+- Safe to run twice: skips what’s already done.
+
+How the agent validates it (it has no Arch machine or phone):
+
+- Passes `bash -n` and `shellcheck` with no warnings.
+- A small workflow, `.github/workflows/sideload-script.yml`, runs both checks plus `./scripts/duo-sideload.sh --check --skip-deps` in an `archlinux:latest` container on every push. It must pass, except the device step, which should report “no device found” cleanly and exit with its documented code.
+- The plumesign options it uses are taken from Impactor’s own README or `--help`, never guessed; it names its source in a comment.
 
 ### One-time setup (about 20 minutes)
 
