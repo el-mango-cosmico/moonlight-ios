@@ -99,7 +99,7 @@ The change is a new Swift panel plus small hooks in the stream screen; the strea
 
 Work on a `duo-layout` branch; each step is one commit that still builds.
 
-1. Confirm the build. Run build-ipa.yml on an untouched fork and confirm it produces Moonlight-unsigned.ipa with Xcode 27.1. Fix the runner label if not.
+1. Confirm the build. Already done on Dec 17: build-ipa.yml produced Moonlight-unsigned.ipa from the untouched fork with Xcode 27.1. Re-run it once before changing code.
 2. Add the Swift bridge. Fill Moonlight-Bridging-Header.h with the ControllerSupport, Controller and button-flag headers. Add an empty Swift file to prove mixed builds work.
 3. Pose observer. DuoPoseObserver.swift reports `isTabletop` and `foldFrame` and notifies on change. On devices without a hinge it always reports not-tabletop.
 4. Layout switch. In StreamFrameViewController, observe the pose. Tabletop: stream view frame = area above the fold; add the panel below. Otherwise: remove the panel and restore the full-screen frame. Check the video layer follows the new frame.
@@ -161,6 +161,8 @@ Rules:
   before using them; do not guess.
 - I have no Mac. Builds run only through .github/workflows/build-ipa.yml on GitHub Actions.
   Push the branch so the workflow builds Moonlight-unsigned.ipa; fix any build errors it reports.
+- Do not rename the workflow, the branch, or the Moonlight-unsigned-ipa artifact: my sideload
+  steps in the spec depend on those names. It runs on the xcode-27 runner with Xcode 27.1.
 - Before step 4, stop and show me the plan for the layout switch. Ask before any change
   outside the files in the codebase map.
 
@@ -168,13 +170,66 @@ When done: list what you changed per file, which acceptance criteria you could n
 without a device, and anything you were unsure about.
 ```
 
+## Sideloading on Arch Linux
+
+Every push to `duo-layout` builds Moonlight-unsigned.ipa on GitHub Actions in about 2 minutes. You install it from Arch over USB with Impactor, which signs it with your Apple ID. Once SideStore is on the phone, later installs and the weekly refresh need no computer at all.
+
+### One-time setup (about 20 minutes)
+
+1. Make a separate Apple ID just for sideloading. Never use your main one: these tools need its password.
+2. Install the tools on Arch:
+
+```bash
+sudo pacman -S --needed usbmuxd libimobiledevice github-cli flatpak
+sudo systemctl enable --now usbmuxd
+gh auth login            # GitHub account that owns the fork
+flatpak search impactor  # then: flatpak install flathub <the Impactor app ID shown>
+```
+
+3. Plug the Duo in by USB, unlock it and tap **Trust**. Check it’s seen with `idevice_id -l` (prints its ID).
+4. On the Duo, turn on Developer Mode: Settings, Privacy & Security, Developer Mode. The phone restarts.
+
+### Each new build (from Arch)
+
+```bash
+REPO=el-mango-cosmico/moonlight-ios
+RUN=$(gh run list -R $REPO -w build-ipa.yml -b duo-layout -s success -L 1 \
+      --json databaseId -q '.[0].databaseId')
+rm -rf ~/moonlight-build
+gh run download "$RUN" -R $REPO -n Moonlight-unsigned-ipa -D ~/moonlight-build
+cd ~/moonlight-build && sha256sum -c Moonlight-unsigned.ipa.sha256
+```
+
+Then open Impactor, sign in with the sideload Apple ID, pick `~/moonlight-build/Moonlight-unsigned.ipa`, and install. The first time only, on the Duo: Settings, General, VPN & Device Management, tap the Apple ID and choose **Trust**.
+
+### Going remote: SideStore on the phone
+
+SideStore lets you install new builds and refresh them from the Duo itself, with no cable or PC.
+
+1. Once, from Arch: use Impactor’s option to install SideStore. It also places the pairing file SideStore needs.
+2. Finish SideStore’s own setup on the phone, following its guide at sidestore.io. It includes a small on-device VPN app SideStore uses to talk to the phone.
+3. For each new build, on the Duo: open the build run on GitHub in Safari, download the Moonlight-unsigned-ipa artifact, open the zip in Files, then share the .ipa to SideStore.
+
+### Limits with a free Apple ID
+
+- Apps stop opening after 7 days. Refresh in SideStore (it can do this in the background) or reinstall with Impactor; your Moonlight pairing and settings are kept if you don’t delete the app.
+- At most 3 sideloaded apps at once; SideStore counts as one.
+- A paid Apple Developer account ($99 a year) makes installs last a year. Not needed for the MVP.
+
+### If something fails
+
+- `idevice_id -l` prints nothing: replug, unlock, tap Trust; check `systemctl status usbmuxd`.
+- “Untrusted developer” on launch: the Trust step in VPN & Device Management above.
+- App won’t open at all: Developer Mode is off, or the 7 days ran out.
+- Checksum fails: delete `~/moonlight-build` and download again; never install a file that fails the check.
+
 ## Risks and open questions
 
-The biggest risk is that the newest Xcode isn’t on GitHub’s macOS runners yet, which blocks every build.
+The build pipeline is proven: stock Moonlight built as an unsigned .ipa on the xcode-27 runner (Xcode 27.1) on Dec 17. The remaining risks are in the app changes.
 
 | Risk | Fallback |
 | --- | --- |
-| No Xcode 27.1 on the runner image | Try newer runner labels; if none, rent a cloud Mac for builds only |
+| Runner image moves to a newer Xcode that breaks the build | The workflow checks for 27.1 or newer; if a newer default breaks, pin Xcode 27.1 with xcode-select |
 | Hinge API is SwiftUI-first, Moonlight is UIKit | Host a tiny SwiftUI view in a UIHostingController just to read the pose, or use the UIKit scene geometry callback |
 | Video layer doesn’t follow the resized view | Re-run the layer sizing in VideoDecoderRenderer on layout change; never recreate the decoder |
 | Keyboard covers the strip in some orientations | Pin the strip to the keyboard’s top edge with the keyboard layout guide |
