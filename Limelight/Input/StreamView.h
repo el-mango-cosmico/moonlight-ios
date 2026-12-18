@@ -27,6 +27,8 @@
      interactionDelegate:(id<UserInteractionDelegate>)interactionDelegate
                   config:(StreamConfiguration*)streamConfig;
 - (void) showOnScreenControls;
+// Opens or closes the keyboard, like the three-finger tap
+- (void) toggleKeyboard;
 - (OnScreenControlsLevel) getCurrentOscState;
 - (CGSize) getVideoAreaSize;
 

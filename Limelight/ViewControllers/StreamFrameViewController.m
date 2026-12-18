@@ -241,12 +241,34 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     _duoPanel = [[DuoControlPanel alloc] initWithVideoWidth:self.streamConfig.width
                                                 videoHeight:self.streamConfig.height];
 
-    _duoPoseObserver = [[DuoPoseObserver alloc] initWithFrame:self.view.bounds];
     __weak typeof(self) weakSelf = self;
+    __weak StreamView* weakStreamView = _streamView;
+    _duoPanel.onDisconnect = ^{
+        [weakSelf returnToMainFrame];
+    };
+    _duoPanel.onToggleKeyboard = ^{
+        [weakStreamView toggleKeyboard];
+    };
+    _duoPanel.onStatsNeeded = ^{
+        [weakSelf updateDuoStats];
+    };
+
+    _duoPoseObserver = [[DuoPoseObserver alloc] initWithFrame:self.view.bounds];
     _duoPoseObserver.onChange = ^{
         [weakSelf duoPoseChanged];
     };
     [self.view insertSubview:_duoPoseObserver atIndex:0];
+}
+
+- (void)updateDuoStats {
+    StreamStats* stats = [_streamMan getStats];
+    if (stats != nil) {
+        [_duoPanel showStatsWithFps:stats.fps
+                          latencyMs:stats.latencyMs
+                     droppedPercent:stats.droppedPercent
+                             height:stats.height
+                              codec:stats.codec];
+    }
 }
 
 - (void)duoPoseChanged {
