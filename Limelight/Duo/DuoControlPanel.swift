@@ -114,6 +114,12 @@ private final class DuoChip: UILabel {
     private var statsTimer: Timer?
     private var keyboardVisible = false
     private var confirmView: UIView?
+    private let gamepad = DuoGamepadView()
+
+    /// Off until the stream is connected, so nothing is sent to the host early
+    @objc var inputEnabled = false {
+        didSet { gamepad.isUserInteractionEnabled = inputEnabled }
+    }
 
     @objc init(videoWidth: Int, videoHeight: Int) {
         videoAspectRatio = videoWidth > 0 && videoHeight > 0
@@ -123,6 +129,8 @@ private final class DuoChip: UILabel {
 
         lowerBackground.backgroundColor = DuoStyle.background
         addSubview(lowerBackground)
+        gamepad.isUserInteractionEnabled = false
+        addSubview(gamepad)
         setUpStrip()
 
         let center = NotificationCenter.default
@@ -134,6 +142,12 @@ private final class DuoChip: UILabel {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    @objc(attachController:swapABXY:)
+    func attach(controllerSupport: ControllerSupport, swapABXY: Bool) {
+        gamepad.output = DuoGamepadOutput(controllerSupport)
+        gamepad.swapABXY = swapABXY
     }
 
     /// Where the video goes: aspect-fit and centred above the fold
@@ -223,6 +237,8 @@ private final class DuoChip: UILabel {
     }
 
     @objc private func keyboardWillShow() {
+        // The keyboard covers the controller, so nothing may stay held
+        gamepad.releaseAll()
         setKeyboardVisible(true)
     }
 
@@ -248,6 +264,7 @@ private final class DuoChip: UILabel {
         let dim = UIView()
         dim.backgroundColor = UIColor.black.withAlphaComponent(0.7)
         dim.accessibilityViewIsModal = true
+        gamepad.releaseAll()
 
         let title = UILabel()
         title.text = "End stream?"
@@ -306,6 +323,13 @@ private final class DuoChip: UILabel {
 
     // MARK: - View lifecycle
 
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            gamepad.releaseAll()
+        }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
 
@@ -329,9 +353,413 @@ private final class DuoChip: UILabel {
         let lower = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
         lowerBackground.frame = lower
         confirmView?.frame = lower
+
+        let padTop = top + Self.stripHeight
+        gamepad.frame = CGRect(x: safeAreaInsets.left,
+                               y: padTop,
+                               width: max(0, bounds.width - safeAreaInsets.left - safeAreaInsets.right),
+                               height: max(0, bounds.height - safeAreaInsets.bottom - padTop))
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         subviews.contains { !$0.isHidden && $0.frame.contains(point) }
+    }
+}
+
+// MARK: - Controller
+
+/// Sends input the same way OnScreenControls.m does: update the on-screen controller's
+/// state through ControllerSupport, then updateFinished.
+private final class DuoGamepadOutput {
+    private let support: ControllerSupport
+    private let controller: Controller
+
+    init(_ support: ControllerSupport) {
+        self.support = support
+        controller = support.getOscController()
+    }
+
+    func set(_ flags: Int32, pressed: Bool) {
+        if pressed {
+            support.setButtonFlag(controller, flags: flags)
+        } else {
+            support.clearButtonFlag(controller, flags: flags)
+        }
+        support.updateFinished(controller)
+    }
+
+    func dpad(_ flags: Int32) {
+        support.clearButtonFlag(controller, flags: UP_FLAG | DOWN_FLAG | LEFT_FLAG | RIGHT_FLAG)
+        if flags != 0 {
+            support.setButtonFlag(controller, flags: flags)
+        }
+        support.updateFinished(controller)
+    }
+
+    func leftTrigger(_ value: UInt8) {
+        support.updateLeftTrigger(controller, left: value)
+        support.updateFinished(controller)
+    }
+
+    func rightTrigger(_ value: UInt8) {
+        support.updateRightTrigger(controller, right: value)
+        support.updateFinished(controller)
+    }
+
+    func stick(left: Bool, x: Int16, y: Int16) {
+        if left {
+            support.updateLeftStick(controller, x: x, y: y)
+        } else {
+            support.updateRightStick(controller, x: x, y: y)
+        }
+        support.updateFinished(controller)
+    }
+}
+
+/// A control that knows how to let go
+private class DuoControl: UIView {
+    func letGo() {}
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = DuoStyle.control
+        layer.borderWidth = 1
+        layer.borderColor = DuoStyle.border.cgColor
+        isAccessibilityElement = true
+        accessibilityTraits = [.button, .allowsDirectInteraction]
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+}
+
+private final class DuoButton: DuoControl {
+    var onChange: ((Bool) -> Void)?
+    private var touches = Set<UITouch>()
+    private let label = UILabel()
+
+    init(_ title: String, name: String, color: UIColor = DuoStyle.text) {
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = true
+        accessibilityLabel = name
+        label.text = title
+        label.textColor = color
+        label.font = .systemFont(ofSize: 16, weight: .semibold)
+        label.textAlignment = .center
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        label.frame = bounds
+    }
+
+    private func setPressed(_ pressed: Bool) {
+        backgroundColor = pressed ? DuoStyle.border : DuoStyle.control
+        onChange?(pressed)
+    }
+
+    override func letGo() {
+        guard !touches.isEmpty else { return }
+        touches.removeAll()
+        setPressed(false)
+    }
+
+    private func end(_ ended: Set<UITouch>) {
+        guard !touches.isEmpty else { return }
+        touches.subtract(ended)
+        if touches.isEmpty {
+            setPressed(false)
+        }
+    }
+
+    override func touchesBegan(_ began: Set<UITouch>, with event: UIEvent?) {
+        let wasIdle = touches.isEmpty
+        touches.formUnion(began)
+        if wasIdle {
+            setPressed(true)
+        }
+    }
+
+    override func touchesEnded(_ ended: Set<UITouch>, with event: UIEvent?) {
+        end(ended)
+    }
+
+    override func touchesCancelled(_ cancelled: Set<UITouch>, with event: UIEvent?) {
+        end(cancelled)
+    }
+}
+
+private final class DuoStick: DuoControl {
+    /// Matches OnScreenControls.m
+    private static let deadZone: CGFloat = 0.1
+    private static let clickInterval: TimeInterval = 0.1
+
+    var onMove: ((Int16, Int16) -> Void)?
+    var onClick: ((Bool) -> Void)?
+
+    private let knob = UIView()
+    private var touch: UITouch?
+    private var lastRelease: TimeInterval = 0
+    private var clicked = false
+
+    init(name: String) {
+        super.init(frame: .zero)
+        accessibilityLabel = name
+        accessibilityTraits = .allowsDirectInteraction
+        knob.backgroundColor = DuoStyle.border
+        knob.isUserInteractionEnabled = false
+        addSubview(knob)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.width / 2
+        let size = bounds.width / 2
+        knob.bounds = CGRect(x: 0, y: 0, width: size, height: size)
+        knob.layer.cornerRadius = size / 2
+        if touch == nil {
+            knob.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
+    }
+
+    override func letGo() {
+        guard touch != nil else { return }
+        touch = nil
+        lastRelease = ProcessInfo.processInfo.systemUptime
+        knob.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        onMove?(0, 0)
+        if clicked {
+            clicked = false
+            onClick?(false)
+        }
+    }
+
+    override func touchesBegan(_ began: Set<UITouch>, with event: UIEvent?) {
+        guard touch == nil, let first = began.first else { return }
+        touch = first
+        // Tap, then touch again quickly, to click the stick
+        if first.timestamp - lastRelease < Self.clickInterval {
+            clicked = true
+            onClick?(true)
+        }
+    }
+
+    override func touchesMoved(_ moved: Set<UITouch>, with event: UIEvent?) {
+        guard let touch, moved.contains(touch), bounds.width > 0 else { return }
+        let radius = bounds.width / 2
+        let point = touch.location(in: self)
+        var x = min(max((point.x - bounds.midX) / radius, -1), 1)
+        var y = min(max((point.y - bounds.midY) / radius, -1), 1)
+        knob.center = CGPoint(x: bounds.midX + x * radius / 2, y: bounds.midY + y * radius / 2)
+        if abs(x) < Self.deadZone { x = 0 }
+        if abs(y) < Self.deadZone { y = 0 }
+        onMove?(Int16(0x7FFE * x), Int16(0x7FFE * -y))
+    }
+
+    override func touchesEnded(_ ended: Set<UITouch>, with event: UIEvent?) {
+        if let touch, ended.contains(touch) {
+            letGo()
+        }
+    }
+
+    override func touchesCancelled(_ cancelled: Set<UITouch>, with event: UIEvent?) {
+        touchesEnded(cancelled, with: event)
+    }
+}
+
+private final class DuoDPad: DuoControl {
+    var onChange: ((Int32) -> Void)?
+    private var touch: UITouch?
+    private var flags: Int32 = 0
+    private let shape = CAShapeLayer()
+
+    init() {
+        super.init(frame: .zero)
+        accessibilityLabel = "Directional pad"
+        accessibilityTraits = .allowsDirectInteraction
+        // Draw a cross instead of the square background
+        backgroundColor = .clear
+        layer.borderWidth = 0
+        shape.fillColor = DuoStyle.control.cgColor
+        shape.strokeColor = DuoStyle.border.cgColor
+        layer.addSublayer(shape)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = bounds.width, h = bounds.height
+        let a = w / 3, b = w * 2 / 3, c = h / 3, d = h * 2 / 3
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: a, y: 0))
+        let corners: [(CGFloat, CGFloat)] = [(b, 0), (b, c), (w, c), (w, d), (b, d), (b, h),
+                                             (a, h), (a, d), (0, d), (0, c), (a, c)]
+        for point in corners {
+            path.addLine(to: CGPoint(x: point.0, y: point.1))
+        }
+        path.close()
+        shape.path = path.cgPath
+    }
+
+    private func update(_ newFlags: Int32) {
+        guard newFlags != flags else { return }
+        flags = newFlags
+        shape.fillColor = (flags == 0 ? DuoStyle.control : DuoStyle.border).cgColor
+        onChange?(flags)
+    }
+
+    private func direction(of point: CGPoint) -> Int32 {
+        let x = point.x - bounds.midX
+        let y = point.y - bounds.midY
+        guard hypot(x, y) > bounds.width * 0.12 else { return 0 }
+
+        // Each direction covers its own side plus the diagonals next to it
+        var result: Int32 = 0
+        if y < -abs(x) * 0.4 { result |= UP_FLAG }
+        if y > abs(x) * 0.4 { result |= DOWN_FLAG }
+        if x < -abs(y) * 0.4 { result |= LEFT_FLAG }
+        if x > abs(y) * 0.4 { result |= RIGHT_FLAG }
+        return result
+    }
+
+    override func letGo() {
+        touch = nil
+        update(0)
+    }
+
+    override func touchesBegan(_ began: Set<UITouch>, with event: UIEvent?) {
+        guard touch == nil, let first = began.first else { return }
+        touch = first
+        update(direction(of: first.location(in: self)))
+    }
+
+    override func touchesMoved(_ moved: Set<UITouch>, with event: UIEvent?) {
+        guard let touch, moved.contains(touch) else { return }
+        update(direction(of: touch.location(in: self)))
+    }
+
+    override func touchesEnded(_ ended: Set<UITouch>, with event: UIEvent?) {
+        if let touch, ended.contains(touch) {
+            letGo()
+        }
+    }
+
+    override func touchesCancelled(_ cancelled: Set<UITouch>, with event: UIEvent?) {
+        touchesEnded(cancelled, with: event)
+    }
+}
+
+/// The Xbox-style pad, laid out after board A of the mockups
+private final class DuoGamepadView: UIView {
+    var output: DuoGamepadOutput?
+    var swapABXY = false {
+        didSet { setNeedsLayout() }
+    }
+
+    private let lt = DuoButton("LT", name: "Left trigger")
+    private let lb = DuoButton("LB", name: "Left bumper")
+    private let rb = DuoButton("RB", name: "Right bumper")
+    private let rt = DuoButton("RT", name: "Right trigger")
+    private let view = DuoButton("⧉", name: "View")
+    private let menu = DuoButton("≡", name: "Menu")
+    private let guide = DuoButton("◎", name: "Guide", color: DuoStyle.accent)
+    private let a = DuoButton("A", name: "A", color: UIColor(red: 0.49, green: 0.84, blue: 0.62, alpha: 1))
+    private let b = DuoButton("B", name: "B", color: DuoStyle.danger)
+    private let x = DuoButton("X", name: "X", color: UIColor(red: 0.47, green: 0.66, blue: 1, alpha: 1))
+    private let y = DuoButton("Y", name: "Y", color: DuoStyle.amber)
+    private let leftStick = DuoStick(name: "Left stick")
+    private let rightStick = DuoStick(name: "Right stick")
+    private let dpad = DuoDPad()
+
+    private var controls: [DuoControl] {
+        [lt, lb, rb, rt, view, menu, guide, a, b, x, y, leftStick, rightStick, dpad]
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        controls.forEach(addSubview)
+
+        let buttonFlags: [(DuoButton, Int32)] = [(lb, LB_FLAG), (rb, RB_FLAG), (view, BACK_FLAG),
+                                                 (menu, PLAY_FLAG), (guide, SPECIAL_FLAG), (a, A_FLAG),
+                                                 (b, B_FLAG), (x, X_FLAG), (y, Y_FLAG)]
+        for (button, flag) in buttonFlags {
+            button.onChange = { [weak self] pressed in self?.output?.set(flag, pressed: pressed) }
+        }
+        lt.onChange = { [weak self] pressed in self?.output?.leftTrigger(pressed ? 0xFF : 0) }
+        rt.onChange = { [weak self] pressed in self?.output?.rightTrigger(pressed ? 0xFF : 0) }
+        leftStick.onMove = { [weak self] x, y in self?.output?.stick(left: true, x: x, y: y) }
+        rightStick.onMove = { [weak self] x, y in self?.output?.stick(left: false, x: x, y: y) }
+        leftStick.onClick = { [weak self] pressed in self?.output?.set(LS_CLK_FLAG, pressed: pressed) }
+        rightStick.onClick = { [weak self] pressed in self?.output?.set(RS_CLK_FLAG, pressed: pressed) }
+        dpad.onChange = { [weak self] flags in self?.output?.dpad(flags) }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    func releaseAll() {
+        controls.forEach { $0.letGo() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+
+        // Positions are fractions of the mockup's 578 x 357 controller area
+        let designWidth: CGFloat = 578
+        let designHeight: CGFloat = 357
+        let scale = min(bounds.width / designWidth, bounds.height / designHeight)
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: x / designWidth * bounds.width, y: y / designHeight * bounds.height)
+        }
+        // Nothing is ever smaller than a 44 pt touch target
+        func size(_ value: CGFloat) -> CGFloat {
+            max(44, value * scale)
+        }
+        func place(_ control: UIView, _ center: CGPoint, _ width: CGFloat, _ height: CGFloat, radius: CGFloat) {
+            control.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            control.center = center
+            control.layer.cornerRadius = radius
+        }
+
+        let shoulderWidth = size(76)
+        for (button, centerX) in [(lt, 54.0), (lb, 138.0), (rb, 440.0), (rt, 524.0)] {
+            place(button, at(centerX, 32), shoulderWidth, size(40), radius: 10)
+        }
+
+        place(view, at(261, 103), size(44), size(30), radius: size(30) / 2)
+        place(menu, at(319, 103), size(44), size(30), radius: size(30) / 2)
+        place(guide, at(290, 154), size(48), size(48), radius: size(48) / 2)
+
+        // A diamond that keeps its shape, so the four never overlap
+        let face = size(44)
+        let spread = face * 1.09
+        let middle = at(478, 134)
+        let top = CGPoint(x: middle.x, y: middle.y - spread)
+        let bottom = CGPoint(x: middle.x, y: middle.y + spread)
+        let left = CGPoint(x: middle.x - spread, y: middle.y)
+        let right = CGPoint(x: middle.x + spread, y: middle.y)
+        // Same swap as the stock on-screen controls: A with B, X with Y
+        place(swapABXY ? b : a, bottom, face, face, radius: face / 2)
+        place(swapABXY ? a : b, right, face, face, radius: face / 2)
+        place(swapABXY ? y : x, left, face, face, radius: face / 2)
+        place(swapABXY ? x : y, top, face, face, radius: face / 2)
+
+        place(leftStick, at(99, 135), size(130), size(130), radius: size(130) / 2)
+        place(dpad, at(217, 277), size(134), size(134), radius: 0)
+        place(rightStick, at(367, 279), size(122), size(122), radius: size(122) / 2)
     }
 }

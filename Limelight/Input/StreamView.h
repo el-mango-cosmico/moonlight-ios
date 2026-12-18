@@ -29,6 +29,9 @@
 - (void) showOnScreenControls;
 // Opens or closes the keyboard, like the three-finger tap
 - (void) toggleKeyboard;
+// Hides Moonlight's own on-screen controls while something else provides them.
+// Call again with YES to re-apply after the level may have changed.
+- (void) setOnScreenControlsSuppressed:(BOOL)suppressed;
 - (OnScreenControlsLevel) getCurrentOscState;
 - (CGSize) getVideoAreaSize;
 

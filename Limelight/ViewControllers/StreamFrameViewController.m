@@ -241,6 +241,8 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     _duoPanel = [[DuoControlPanel alloc] initWithVideoWidth:self.streamConfig.width
                                                 videoHeight:self.streamConfig.height];
 
+    [_duoPanel attachController:_controllerSupport swapABXY:self.streamConfig.swapABXYButtons];
+
     __weak typeof(self) weakSelf = self;
     __weak StreamView* weakStreamView = _streamView;
     _duoPanel.onDisconnect = ^{
@@ -271,6 +273,13 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     }
 }
 
+// Auto mode can turn the stock controls back on when input devices come and go
+- (void)keepStockControlsHidden {
+    if (_duoPanel.superview != nil) {
+        [_streamView setOnScreenControlsSuppressed:YES];
+    }
+}
+
 - (void)duoPoseChanged {
     BOOL tabletop = _duoPoseObserver.isTabletop;
 
@@ -284,6 +293,8 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     else {
         [_duoPanel removeFromSuperview];
     }
+
+    [_streamView setOnScreenControlsSuppressed:tabletop];
 
     // A left stick drag starts near the left edge, so it must not end the stream.
     // The panel has its own Disconnect button.
@@ -517,6 +528,11 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         [self->_streamView showOnScreenControls];
         
         [self->_controllerSupport connectionEstablished];
+
+#if !TARGET_OS_TV
+        self->_duoPanel.inputEnabled = YES;
+        [self keepStockControlsHidden];
+#endif
         
         if (self->_settings.statsOverlay) {
             self->_statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f
@@ -783,12 +799,14 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
 
 - (void)gamepadPresenceChanged {
 #if !TARGET_OS_TV
+    [self keepStockControlsHidden];
     [self setNeedsUpdateOfHomeIndicatorAutoHidden];
 #endif
 }
 
 - (void)mousePresenceChanged {
 #if !TARGET_OS_TV
+    [self keepStockControlsHidden];
     [self setNeedsUpdateOfPrefersPointerLocked];
 #endif
 }

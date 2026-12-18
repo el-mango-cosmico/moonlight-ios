@@ -19,6 +19,8 @@
 
 @implementation StreamView {
     OnScreenControls* onScreenControls;
+    BOOL onScreenControlsSuppressed;
+    OnScreenControlsLevel unsuppressedLevel;
     
     KeyboardInputField* keyInputField;
     BOOL isInputingText;
@@ -173,6 +175,24 @@
 #if !TARGET_OS_TV
     [onScreenControls show];
 #endif
+}
+
+- (void) setOnScreenControlsSuppressed:(BOOL)suppressed {
+    if (onScreenControls == nil) {
+        return;
+    }
+
+    OnScreenControlsLevel level = [onScreenControls getLevel];
+    if (suppressed) {
+        if (!onScreenControlsSuppressed || level != OnScreenControlsLevelOff) {
+            unsuppressedLevel = level;
+        }
+        [onScreenControls setLevel:OnScreenControlsLevelOff];
+    }
+    else if (onScreenControlsSuppressed) {
+        [onScreenControls setLevel:unsuppressedLevel];
+    }
+    onScreenControlsSuppressed = suppressed;
 }
 
 - (OnScreenControlsLevel) getCurrentOscState {
