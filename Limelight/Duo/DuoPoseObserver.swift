@@ -201,11 +201,12 @@ import UIKit
         if let division, window != nil {
             let isVertical = division.height > division.width
             if isVertical != vertical {
-                // The interface rotated, so the halves are now somewhere else
+                // The interface rotated. The last reading is along the old axes, so wait
+                // for the next one.
                 vertical = isVertical
+                gravity = nil
                 pose = nil
                 candidate = nil
-                updatePose()
             }
             setMotionActive(true)
 
