@@ -19,6 +19,9 @@
 
 #include <Limelight.h>
 
+@implementation StreamStats
+@end
+
 @implementation StreamManager {
     StreamConfiguration* _config;
 
@@ -149,6 +152,26 @@
     
     *sessionUrl = [resumeResp getStringTag:@"sessionUrl0"];
     return TRUE;
+}
+
+- (StreamStats*) getStats {
+    video_stats_t stats;
+
+    if (!_connection || ![_connection getVideoStats:&stats]) {
+        return nil;
+    }
+
+    uint32_t rtt, variance;
+    float interval = stats.endTime - stats.startTime;
+
+    StreamStats* result = [[StreamStats alloc] init];
+    result.fps = interval > 0 ? stats.totalFrames / interval : 0;
+    result.latencyMs = LiGetEstimatedRttInfo(&rtt, &variance) ? (int)rtt : -1;
+    result.droppedPercent = stats.totalFrames > 0 ? stats.networkDroppedFrames * 100.0f / stats.totalFrames : 0;
+    result.width = _config.width;
+    result.height = _config.height;
+    result.codec = [_connection getActiveCodecName];
+    return result;
 }
 
 - (NSString*) getStatsOverlayText {
