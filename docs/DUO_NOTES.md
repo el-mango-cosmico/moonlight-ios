@@ -1,5 +1,68 @@
 # Duo notes
 
+## Morning summary
+
+### Run this (Arch machine, Duo plugged in)
+
+```bash
+cd ~/Repos/firstmate/moonlight-ios && ./scripts/duo-sideload.sh
+```
+
+- The first run asks once before installing anything missing (pacman may ask for your sudo
+  password), and starts `gh auth login` if you are not signed in to GitHub. Then it opens
+  Impactor: sign in with the sideload Apple ID, pick the `.ipa` path the script printed,
+  click Install.
+- In Moonlight's settings, leave On-Screen Controls on anything but **Off** (see below).
+- If it fails, the log is `~/moonlight-build/sideload.log`.
+
+### Last green runs
+
+On 5825d3c, the last code commit (later commits change only this file):
+
+- build-ipa: https://github.com/el-mango-cosmico/moonlight-ios/actions/runs/50221420559
+- sideload-script (ends at "no device found", exit 7, as expected): https://github.com/el-mango-cosmico/moonlight-ios/actions/runs/50221420571
+- CI (iOS and tvOS): https://github.com/el-mango-cosmico/moonlight-ios/actions/runs/50221420488
+
+### What changed
+
+| File | Change |
+| --- | --- |
+| `Limelight/Duo/DuoPoseObserver.swift` | New. Reports tabletop pose and the fold frame |
+| `Limelight/Duo/DuoControlPanel.swift` | New. Strip, stats chips, disconnect card, controller |
+| `Limelight/ViewControllers/StreamFrameViewController.m` | Creates the observer and panel; sizes the stream view above the fold |
+| `Limelight/Input/StreamView.h/.m` | `toggleKeyboard` (moved from the three-finger tap) and `setOnScreenControlsSuppressed:` |
+| `Limelight/Stream/StreamManager.h/.m` | `getStats` returns the numbers as fields |
+| `Limelight/Input/Moonlight-Bridging-Header.h` | Imports for Swift |
+| `Moonlight.xcodeproj/project.pbxproj` | Lists the two Swift files in the iOS target |
+| `scripts/duo-sideload.sh` | New. The morning script |
+| `.github/workflows/sideload-script.yml` | New. Lints the script and runs `--check` on Arch |
+
+### Acceptance criteria that still need the Duo
+
+Only "the workflow builds the .ipa with no Mac" is proven. Everything else needs the device:
+installing it, switching into and out of the split layout mid-stream, nothing under the fold,
+every button and both sticks in a game, the disconnect card, stats and hide-stats, the keyboard,
+unchanged behaviour on a non-Duo iPhone, and unchanged pairing, app list and settings.
+
+### Unsure about
+
+- **Nothing here has run on a device or simulator.** It compiles; layout, touch and hinge
+  behaviour are untested.
+- On-Screen Controls set to **Off**, with multi-controller mode on and no physical controller:
+  Moonlight then doesn't include controller 1 in the gamepad mask it sends the PC, so the
+  panel's input may be ignored. Fixing it means changing `ControllerSupport.m`, which is
+  outside the codebase map, so it was left alone.
+- The `textFieldDidEndEditing` change in `StreamView.m` also runs on non-Duo iPhones: it lets
+  the keyboard reopen in one tap after its own dismiss key. That is the one behaviour difference
+  from upstream there.
+- In tabletop the swipe-from-edge exit is off, so a left-stick drag can't end the stream.
+- If the iOS keyboard is taller than the space below the strip, the strip moves up over the
+  fold, so Disconnect stays reachable.
+- The script never handles the Apple ID email, so the first install is through the Impactor app.
+  Later runs use plumesign only if it sees the account Impactor saved; that sharing is read from
+  the source, not tried.
+- The Developer Mode check uses `idevicedevmodectl` and only warns.
+
 ## Plan for the layout switch (written before step 4)
 
 - `DuoPoseObserver` is an invisible view filling the stream screen. It reports tabletop when
@@ -27,3 +90,13 @@
 - `Moonlight.xcodeproj/project.pbxproj` is not in the spec's codebase map, but new Swift files
   cannot be compiled without listing them there. The only edits are those file entries, in the
   iOS target only (tvOS is untouched).
+- `StreamView.h` and `StreamManager.h` are also outside the map; they declare the public methods
+  the map asks for in the `.m` files.
+- Stats chips turn amber above 30 ms latency or 2% drops (constants in `DuoControlPanel`).
+- Stick dead zone, stick-click double tap and A/B, X/Y swapping copy `OnScreenControls.m`.
+- The disconnect confirmation is a card on the lower half, not a system alert, so nothing is
+  drawn above the fold.
+- The script keeps each build in `~/moonlight-build/run-<id>/`. `--skip-deps` also skips
+  starting `usbmuxd`. Exit code 7 means no device was found.
+- `sideload-script.yml` adds `actions: read` (to download the build) and uses the automatic
+  `github.token`. It keeps `contents: read` and needs no secrets.
