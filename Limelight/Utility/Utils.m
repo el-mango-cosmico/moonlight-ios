@@ -174,7 +174,9 @@
     CGFloat nativeScale = screen.nativeScale > 0 ? screen.nativeScale : screen.scale;
     NSInteger pixelWidth = MAX(256L, lround(width * nativeScale) & ~1L);
     NSInteger pixelHeight = MAX(256L, lround(bounds.size.height * nativeScale) & ~1L);
-    return CGSizeMake(pixelWidth, pixelHeight);
+    // The PC's picture is landscape, so a portrait window (iPhone Duo held upright)
+    // must not ask for a portrait one
+    return CGSizeMake(MAX(pixelWidth, pixelHeight), MIN(pixelWidth, pixelHeight));
 }
 
 @end

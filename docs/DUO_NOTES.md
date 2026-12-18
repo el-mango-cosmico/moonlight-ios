@@ -1,5 +1,17 @@
 # Duo notes
 
+## First device run (2026-12-18, iOS 27.4): no split
+
+- **Cause:** the app declared landscape only. iPhone Duo's inner display keeps to that by
+  scaling a 951x669 landscape window into the upright 669x951 screen, so the folded phone
+  showed a letterboxed stock screen. The screenshot's control positions match that exactly.
+- **Fix:** portrait is in `Limelight-Info.plist`, and `AppDelegate.m` allows it only on the
+  inner display (phone idiom, regular x regular). The display-matching stream resolutions
+  stay landscape. The pose check no longer waits for a hinge update.
+- **Not run on a device yet.** The text in the top-left corner during a stream is a temporary
+  readout: fold the phone, screenshot it. Remove `readout()` and `addDuoReadout` afterwards.
+- Side effect: on the inner display the menus can now be portrait too.
+
 ## Morning summary
 
 ### Run this (Arch machine, Duo plugged in)
@@ -66,8 +78,8 @@ unchanged behaviour on a non-Duo iPhone, and unchanged pairing, app list and set
 ## Plan for the layout switch (written before step 4)
 
 - `DuoPoseObserver` is an invisible view filling the stream screen. It reports tabletop when
-  the hinge status is `.partiallyOpen` and an active `.division` reserved region is wider than
-  it is tall. It gives the fold frame in the screen's coordinates.
+  an active `.division` reserved region is wider than it is tall (active already means partly
+  open). It gives the fold frame in the screen's coordinates.
 - `StreamFrameViewController` keeps one `DuoControlPanel` for the stream and adds it only in
   tabletop. The panel covers the whole screen but only its own controls take touches.
 - In tabletop the stream view's frame is the stream's aspect ratio, fit and centred in the

@@ -184,6 +184,21 @@ static void liLogMessage(const char* format, ...)
     return YES;
 }
 
+#if !TARGET_OS_TV
+// Info.plist lists portrait only for iPhone Duo's inner display. A landscape-only app is
+// shown there as a scaled landscape window when the phone is held upright, which leaves
+// no horizontal fold to lay the stream out around. Everywhere else stays landscape.
+- (UIInterfaceOrientationMask)application:(UIApplication *)application supportedInterfaceOrientationsForWindow:(UIWindow *)window {
+    // The inner display is the only phone display that is regular in both dimensions
+    if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+        window.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular &&
+        window.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassRegular) {
+        return UIInterfaceOrientationMaskAll;
+    }
+    return UIInterfaceOrientationMaskLandscape;
+}
+#endif
+
 - (void)applicationWillResignActive:(UIApplication *)application
 {
     // Sent when the application is about to move from active to inactive state. This can occur for certain types of temporary interruptions (such as an incoming phone call or SMS message) or when the user quits the application and it begins the transition to the background state.
@@ -385,6 +400,16 @@ static void liLogMessage(const char* format, ...)
     // Existing code reaches the window through the app delegate
     appDelegate.window = self.window;
     [self.window makeKeyAndVisible];
+
+#if !TARGET_OS_TV
+    // Opening and closing iPhone Duo changes the size classes, and with them the
+    // supported orientations, so have UIKit ask again
+    [self.window registerForTraitChanges:@[UITraitHorizontalSizeClass.class, UITraitVerticalSizeClass.class]
+                             withHandler:^(__kindof id<UITraitEnvironment> environment, UITraitCollection* previous) {
+        [((UIWindow*)environment).rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+    }];
+    [self.window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+#endif
 }
 
 #if !TARGET_OS_TV

@@ -260,6 +260,32 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         [weakSelf duoPoseChanged];
     };
     [self.view insertSubview:_duoPoseObserver atIndex:0];
+
+    [self addDuoReadout];
+}
+
+// TEMPORARY: what the Duo layout sees, for the next device run. Remove once tabletop works.
+- (void)addDuoReadout {
+    UILabel* label = [[UILabel alloc] init];
+    label.numberOfLines = 0;
+    label.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
+    label.textColor = [UIColor whiteColor];
+    label.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.6];
+    [self.view addSubview:label];
+
+    __weak typeof(self) weakSelf = self;
+    [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer* timer) {
+        StreamFrameViewController* strongSelf = weakSelf;
+        if (strongSelf == nil) {
+            [timer invalidate];
+            return;
+        }
+        UIView* view = strongSelf.view;
+        label.text = [strongSelf->_duoPoseObserver readout];
+        CGSize size = [label sizeThatFits:view.bounds.size];
+        label.frame = CGRectMake(view.safeAreaInsets.left + 8, view.safeAreaInsets.top + 8, size.width, size.height);
+        [view bringSubviewToFront:label];
+    }];
 }
 
 - (void)updateDuoStats {
