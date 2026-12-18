@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D0D0000000000000000000B2 /* DuoControlPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0D0000000000000000000F2 /* DuoControlPanel.swift */; };
 		D0D0000000000000000000B1 /* DuoPoseObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0D0000000000000000000F1 /* DuoPoseObserver.swift */; };
 		693B3A9B218638CD00982F7B /* Settings.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 693B3A9A218638CD00982F7B /* Settings.bundle */; };
 		98181BED2791281100E43572 /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 98181BEC2791281100E43572 /* CoreMotion.framework */; };
@@ -198,6 +199,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		D0D0000000000000000000F2 /* DuoControlPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuoControlPanel.swift; sourceTree = "<group>"; };
 		D0D0000000000000000000F1 /* DuoPoseObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuoPoseObserver.swift; sourceTree = "<group>"; };
 		566E9D2B2770B23A00EF7BFE /* Moonlight v1.7.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "Moonlight v1.7.xcdatamodel"; sourceTree = "<group>"; };
 		693B3A9A218638CD00982F7B /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.plug-in"; path = Settings.bundle; sourceTree = "<group>"; };
@@ -402,6 +404,7 @@
 		D0D0000000000000000000D0 /* Duo */ = {
 			isa = PBXGroup;
 			children = (
+				D0D0000000000000000000F2 /* DuoControlPanel.swift */,
 				D0D0000000000000000000F1 /* DuoPoseObserver.swift */,
 			);
 			path = Duo;
@@ -971,6 +974,7 @@
 				FB89462C19F646E200339C8A /* HttpManager.m in Sources */,
 				FB89462D19F646E200339C8A /* MDNSManager.m in Sources */,
 				FB89462B19F646E200339C8A /* StreamView.m in Sources */,
+				D0D0000000000000000000B2 /* DuoControlPanel.swift in Sources */,
 				D0D0000000000000000000B1 /* DuoPoseObserver.swift in Sources */,
 				FB4678FA1A55FFAD00377732 /* DiscoveryManager.m in Sources */,
 				98D5856D1C0EA79600F6CC00 /* TemporaryHost.m in Sources */,

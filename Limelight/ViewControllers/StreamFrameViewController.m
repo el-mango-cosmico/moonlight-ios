@@ -13,6 +13,10 @@
 #import "ControllerSupport.h"
 #import "DataManager.h"
 
+#if !TARGET_OS_TV
+#import "Moonlight-Swift.h"
+#endif
+
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -57,6 +61,10 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     
 #if !TARGET_OS_TV
     UIScreenEdgePanGestureRecognizer *_exitSwipeRecognizer;
+
+    // iPhone Duo tabletop layout. The panel is only in the view while in tabletop.
+    DuoPoseObserver *_duoPoseObserver;
+    DuoControlPanel *_duoPanel;
 #endif
 }
 
@@ -222,7 +230,52 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     [self.view addSubview:_stageLabel];
     [self.view addSubview:_spinner];
     [self.view addSubview:_tipLabel];
+
+#if !TARGET_OS_TV
+    [self setUpDuoLayout];
+#endif
 }
+
+#if !TARGET_OS_TV
+- (void)setUpDuoLayout {
+    _duoPanel = [[DuoControlPanel alloc] initWithVideoWidth:self.streamConfig.width
+                                                videoHeight:self.streamConfig.height];
+
+    _duoPoseObserver = [[DuoPoseObserver alloc] initWithFrame:self.view.bounds];
+    __weak typeof(self) weakSelf = self;
+    _duoPoseObserver.onChange = ^{
+        [weakSelf duoPoseChanged];
+    };
+    [self.view insertSubview:_duoPoseObserver atIndex:0];
+}
+
+- (void)duoPoseChanged {
+    BOOL tabletop = _duoPoseObserver.isTabletop;
+
+    if (tabletop) {
+        _duoPanel.foldFrame = _duoPoseObserver.foldFrame;
+        if (_duoPanel.superview == nil) {
+            _duoPanel.frame = self.view.bounds;
+            [self.view addSubview:_duoPanel];
+        }
+    }
+    else {
+        [_duoPanel removeFromSuperview];
+    }
+
+    // A left stick drag starts near the left edge, so it must not end the stream.
+    // The panel has its own Disconnect button.
+    _exitSwipeRecognizer.enabled = !tabletop;
+
+    // Nothing is drawn over the video in tabletop
+    _overlayView.hidden = tabletop || _overlayView.text.length == 0;
+
+    [self.view setNeedsLayout];
+    [UIView animateWithDuration:0.25 animations:^{
+        [self.view layoutIfNeeded];
+    }];
+}
+#endif
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
@@ -231,21 +284,31 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     // folding and unfolding a foldable like iPhone Duo), so keep the stream
     // filling it. The StreamView will adapt the video and on-screen controls.
     CGRect bounds = self.view.bounds;
+
+    // The stream fills our view, except in iPhone Duo tabletop pose
+    CGRect area = bounds;
+#if !TARGET_OS_TV
+    if (_duoPanel.superview != nil) {
+        _duoPanel.frame = bounds;
+        area = [_duoPanel videoFrameIn:bounds];
+    }
+#endif
+
     if (_scrollView != nil) {
-        if (!CGRectEqualToRect(_scrollView.frame, bounds)) {
+        if (!CGRectEqualToRect(_scrollView.frame, area)) {
             [_scrollView setZoomScale:1.0f animated:NO];
-            _scrollView.frame = bounds;
-            _streamView.frame = bounds;
-            _scrollView.contentSize = bounds.size;
+            _scrollView.frame = area;
+            _streamView.frame = CGRectMake(0, 0, area.size.width, area.size.height);
+            _scrollView.contentSize = area.size;
         }
     }
-    else if (!CGRectEqualToRect(_streamView.frame, bounds)) {
-        _streamView.frame = bounds;
+    else if (!CGRectEqualToRect(_streamView.frame, area)) {
+        _streamView.frame = area;
     }
 
-    _stageLabel.center = CGPointMake(bounds.size.width / 2, bounds.size.height / 2);
-    _spinner.center = CGPointMake(bounds.size.width / 2, bounds.size.height / 2 - _stageLabel.frame.size.height - _spinner.frame.size.height);
-    _tipLabel.center = CGPointMake(bounds.size.width / 2, bounds.size.height * 0.9);
+    _stageLabel.center = CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area));
+    _spinner.center = CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area) - _stageLabel.frame.size.height - _spinner.frame.size.height);
+    _tipLabel.center = CGPointMake(CGRectGetMidX(area), area.origin.y + area.size.height * 0.9);
     if (_overlayView != nil) {
         _overlayView.center = CGPointMake(bounds.size.width / 2, _overlayView.frame.size.height / 2);
     }
@@ -338,7 +401,11 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         [_overlayView setText:text];
         [_overlayView sizeToFit];
         [_overlayView setCenter:CGPointMake(self.view.frame.size.width / 2, _overlayView.frame.size.height / 2)];
+#if !TARGET_OS_TV
+        [_overlayView setHidden:_duoPanel.superview != nil];
+#else
         [_overlayView setHidden:NO];
+#endif
     }
     else {
         [_overlayView setHidden:YES];
