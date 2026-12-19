@@ -76,6 +76,7 @@ import UIKit
     private var candidateCount = 0
     private var hingeAngle: CGFloat = 0
     private var hingeClosed = false
+    private var hingeFullyOpen = false
     /// Our size while folded and split. Closing the phone moves us to a screen of another size.
     private var splitSize = CGSize.zero
     /// Readings in a row that show a flat phone has been turned away from the split
@@ -92,6 +93,7 @@ import UIKit
             addInteraction(UIHingeInteraction { [weak self] _, update in
                 self?.hingeAngle = update.hinge?.angle ?? 0
                 self?.hingeClosed = update.hinge?.status == .closed
+                self?.hingeFullyOpen = update.hinge?.status == .fullyOpen
                 self?.setNeedsUpdateConstraints()
                 self?.setNeedsLayout()
             })
@@ -212,7 +214,7 @@ import UIKit
     private func gravityChanged() {
         guard !isLocked else { return }
 
-        if activeDivision == nil {
+        if activeDivision == nil || hingeFullyOpen {
             // Opened flat: turning the phone is the only thing that ends the split
             candidate = nil
             turnedCount = isTurnedAway ? turnedCount + 1 : 0
@@ -318,11 +320,14 @@ import UIKit
         // The split made so far, if it can outlast the fold
         let kept = isTabletop && window != nil && !hingeClosed && bounds.size == splitSize ? pose : nil
 
-        if let kept, isLocked || division == nil {
+        // Fully open is not folded, whether or not a division region is still reported
+        let flat = division == nil || hingeFullyOpen
+
+        if let kept, isLocked || flat {
             tabletop = true
             fold = foldFrame
             turns = Self.turns(vertical: vertical, far: kept.far)
-        } else if let division, window != nil {
+        } else if let division, !flat, window != nil {
             let isVertical = division.height > division.width
             if isVertical != vertical {
                 // The interface rotated. The last reading is along the old axes, so wait
@@ -352,7 +357,7 @@ import UIKit
         if !tabletop {
             isLocked = false
         }
-        let swap = tabletop && division != nil && !isLocked
+        let swap = tabletop && !flat && !isLocked
 
         guard tabletop != isTabletop || fold != foldFrame || turns != videoTurns || swap != canSwap else { return }
         isTabletop = tabletop
