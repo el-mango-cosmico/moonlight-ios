@@ -10,20 +10,32 @@
 import AVFoundation
 import UIKit
 
+/// A see-through purple plastic shell, like the handhelds of old
 private enum DuoStyle {
-    static let background = color(0x0E1116)
-    static let control = color(0x171B22)
-    static let border = color(0x2A3038)
-    static let accent = color(0x3DDBD9)
-    static let amber = color(0xE8B75A)
-    static let danger = color(0xFF8A80)
-    static let text = color(0xC9D1D9)
+    /// Smoked plastic, so light labels stay readable over the tinted shell
+    static let control = color(0x1E0B45, 0.66)
+    static let pressed = color(0xC9A8FF, 0.55)
+    static let border = color(0xD9C6FF, 0.45)
+    static let card = color(0x2E1766)
+    static let accent = color(0x7CF5E4)
+    static let amber = color(0xFFD36E)
+    static let danger = color(0xFFA3AE)
+    static let green = color(0x8BE8AE)
+    static let blue = color(0xA9CBFF)
+    static let text = color(0xF6F1FF)
 
-    private static func color(_ rgb: Int) -> UIColor {
+    static func color(_ rgb: Int, _ alpha: CGFloat = 1) -> UIColor {
         UIColor(red: CGFloat((rgb >> 16) & 0xFF) / 255,
                 green: CGFloat((rgb >> 8) & 0xFF) / 255,
                 blue: CGFloat(rgb & 0xFF) / 255,
-                alpha: 1)
+                alpha: alpha)
+    }
+
+    static func addDepth(to layer: CALayer) {
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.45
+        layer.shadowOffset = CGSize(width: 0, height: 3)
+        layer.shadowRadius = 3
     }
 
     static func button(symbol: String?, title: String?, tint: UIColor, border: UIColor = DuoStyle.border) -> UIButton {
@@ -42,6 +54,89 @@ private enum DuoStyle {
         button.layer.borderColor = border.cgColor
         button.translatesAutoresizingMaskIntoConstraints = false
         return button
+    }
+}
+
+/// The lower half's background: made-up hardware seen through tinted plastic. All drawn here.
+private final class DuoShellView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentMode = .redraw
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext(), bounds.width > 0, bounds.height > 0 else { return }
+        let w = bounds.width, h = bounds.height
+
+        func fill(_ path: UIBezierPath, _ color: UIColor) {
+            color.setFill()
+            path.fill()
+        }
+        func box(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ radius: CGFloat) -> UIBezierPath {
+            UIBezierPath(roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerRadius: radius)
+        }
+
+        // Inside of the case, and its circuit board
+        fill(UIBezierPath(rect: bounds), DuoStyle.color(0x160A2B))
+        fill(box(16, 12, w - 32, h - 24, 26), DuoStyle.color(0x281552))
+
+        // Traces that run across the board and step down on the way
+        DuoStyle.color(0x9A7BE0, 0.45).setStroke()
+        for index in 0..<7 {
+            let y = h * (0.12 + 0.12 * CGFloat(index))
+            let bend = w * (0.22 + 0.09 * CGFloat(index % 4))
+            let trace = UIBezierPath()
+            trace.lineWidth = 2
+            trace.move(to: CGPoint(x: 24, y: y))
+            trace.addLine(to: CGPoint(x: bend, y: y))
+            trace.addLine(to: CGPoint(x: bend + 18, y: y + 18))
+            trace.addLine(to: CGPoint(x: w - 24, y: y + 18))
+            trace.stroke()
+        }
+
+        // Chips with their pins
+        for chip in [CGRect(x: w * 0.41, y: h * 0.38, width: w * 0.18, height: h * 0.24),
+                     CGRect(x: w * 0.08, y: h * 0.62, width: w * 0.11, height: h * 0.14),
+                     CGRect(x: w * 0.76, y: h * 0.12, width: w * 0.10, height: h * 0.12)] {
+            for pin in stride(from: chip.minX + 5, to: chip.maxX - 5, by: 9) {
+                fill(box(pin, chip.minY - 5, 4, chip.height + 10, 1), DuoStyle.color(0xB9A6E6, 0.6))
+            }
+            fill(UIBezierPath(roundedRect: chip, cornerRadius: 4), DuoStyle.color(0x0C0618))
+        }
+
+        // Screw posts in the corners
+        for x in [30, w - 30] {
+            for y in [28, h - 28] {
+                fill(UIBezierPath(ovalIn: CGRect(x: x - 11, y: y - 11, width: 22, height: 22)), DuoStyle.color(0xBFB2DF, 0.55))
+                fill(box(x - 6, y - 1.5, 12, 3, 1), DuoStyle.color(0x160A2B))
+                fill(box(x - 1.5, y - 6, 3, 12, 1), DuoStyle.color(0x160A2B))
+            }
+        }
+
+        // The tinted plastic over all of it
+        let tint = [DuoStyle.color(0x9A62F0, 0.66).cgColor, DuoStyle.color(0x4B22A0, 0.74).cgColor] as CFArray
+        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: tint, locations: nil) {
+            context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: w * 0.3, y: h), options: [])
+        }
+
+        // Speaker slots moulded into the shell, a glint across it, and the lit top edge
+        for index in 0..<4 {
+            fill(box(w - 92 + CGFloat(index) * 14, h - 24, 7, 14, 3.5), DuoStyle.color(0x160A2B, 0.6))
+        }
+        let glint = UIBezierPath()
+        glint.move(to: CGPoint(x: w * 0.08, y: 0))
+        glint.addLine(to: CGPoint(x: w * 0.26, y: 0))
+        glint.addLine(to: CGPoint(x: w * 0.04, y: h))
+        glint.addLine(to: CGPoint(x: 0, y: h))
+        glint.addLine(to: CGPoint(x: 0, y: h * 0.4))
+        glint.close()
+        fill(glint, UIColor(white: 1, alpha: 0.05))
+        fill(UIBezierPath(rect: CGRect(x: 0, y: 0, width: w, height: 2)), UIColor(white: 1, alpha: 0.35))
     }
 }
 
@@ -84,7 +179,7 @@ private final class DuoChip: UILabel {
         accessibilityLabel = name
         accessibilityValue = warning ? value + ", warning" : value
         textColor = warning ? DuoStyle.amber : color
-        backgroundColor = warning ? DuoStyle.amber.withAlphaComponent(0.18) : DuoStyle.control
+        backgroundColor = warning ? UIColor.black.withAlphaComponent(0.7) : DuoStyle.control
     }
 }
 
@@ -94,6 +189,8 @@ private final class DuoChip: UILabel {
     /// Extra space kept free on each side of the fold, on top of the system's margins
     private static let foldMargin: CGFloat = 8
     private static let stripHeight: CGFloat = 52
+    /// Room for the stats chips, under the strip while they are shown
+    private static let chipRowHeight: CGFloat = 28
     /// A chip turns amber above these
     private static let latencyWarningMs = 30
     private static let dropWarningPercent: Float = 2
@@ -132,11 +229,12 @@ private final class DuoChip: UILabel {
     /// A Windows key code going down or up on our own keyboard
     @objc var onKey: ((Int16, Bool) -> Void)?
     @objc var onSwapHalves: (() -> Void)?
+    @objc var onToggleLock: (() -> Void)?
     /// Asks the owner to call `showStats`, about once a second
     @objc var onStatsNeeded: (() -> Void)?
 
     private let videoAspectRatio: CGSize
-    private let lowerBackground = UIView()
+    private let lowerBackground = DuoShellView()
 
     private let strip = UIView()
     private var stripTop: NSLayoutConstraint!
@@ -149,6 +247,7 @@ private final class DuoChip: UILabel {
     private let keyboardButton = DuoStyle.button(symbol: "keyboard", title: nil, tint: DuoStyle.text)
     private let statsButton = DuoStyle.button(symbol: "chart.bar", title: nil, tint: DuoStyle.text)
     private let swapButton = DuoStyle.button(symbol: "arrow.up.arrow.down", title: nil, tint: DuoStyle.text)
+    private let lockButton = DuoStyle.button(symbol: nil, title: nil, tint: DuoStyle.text)
     private let fpsChip = DuoChip()
     private let latencyChip = DuoChip()
     private let dropChip = DuoChip()
@@ -175,7 +274,6 @@ private final class DuoChip: UILabel {
             : CGSize(width: 16, height: 9)
         super.init(frame: .zero)
 
-        lowerBackground.backgroundColor = DuoStyle.background
         addSubview(lowerBackground)
         gamepad.isUserInteractionEnabled = false
         addSubview(gamepad)
@@ -204,8 +302,17 @@ private final class DuoChip: UILabel {
     }
 
     /// The swap button only makes sense while the owner has turned the panel
+    @objc var showsSwap = false {
+        didSet { swapButton.isHidden = !showsSwap }
+    }
+
+    /// Off while the phone is flat or the rotation is locked
     @objc var canSwap = false {
-        didSet { swapButton.isHidden = !canSwap }
+        didSet { swapButton.isEnabled = canSwap }
+    }
+
+    @objc var rotationLocked = false {
+        didSet { updateLockButton() }
     }
 
     /// Lets go of every held control, for when the controls are about to move
@@ -243,7 +350,6 @@ private final class DuoChip: UILabel {
     // MARK: - Strip
 
     private func setUpStrip() {
-        strip.backgroundColor = DuoStyle.background
         strip.translatesAutoresizingMaskIntoConstraints = false
         addSubview(strip)
 
@@ -255,20 +361,29 @@ private final class DuoChip: UILabel {
         chips.spacing = 6
         chips.alignment = .center
         chips.translatesAutoresizingMaskIntoConstraints = false
+        chips.isHidden = true
 
         disconnectButton.accessibilityLabel = "Disconnect"
         keyboardButton.accessibilityLabel = "Keyboard"
-        statsButton.accessibilityLabel = "Hide stats"
+        statsButton.accessibilityLabel = "Show stats"
         swapButton.accessibilityLabel = "Swap video and controls"
-        swapButton.isHidden = !canSwap
+        swapButton.isHidden = !showsSwap
+        swapButton.isEnabled = canSwap
+        updateLockButton()
         disconnectButton.addTarget(self, action: #selector(disconnectTapped), for: .touchUpInside)
         keyboardButton.addTarget(self, action: #selector(keyboardTapped), for: .touchUpInside)
         statsButton.addTarget(self, action: #selector(statsTapped), for: .touchUpInside)
         swapButton.addTarget(self, action: #selector(swapTapped), for: .touchUpInside)
+        lockButton.addTarget(self, action: #selector(lockTapped), for: .touchUpInside)
 
-        for view in [disconnectButton, chips, swapButton, keyboardButton, statsButton] as [UIView] {
-            strip.addSubview(view)
-        }
+        // Spread across the whole strip
+        let buttons = UIStackView(arrangedSubviews: [disconnectButton, swapButton, lockButton,
+                                                     keyboardButton, statsButton])
+        buttons.distribution = .equalSpacing
+        buttons.alignment = .center
+        buttons.translatesAutoresizingMaskIntoConstraints = false
+        strip.addSubview(buttons)
+        addSubview(chips)
 
         // The strip sits just under the fold, and moves up if the keyboard needs the room
         stripTop = strip.topAnchor.constraint(equalTo: topAnchor)
@@ -276,8 +391,6 @@ private final class DuoChip: UILabel {
         stripLeading = strip.leadingAnchor.constraint(equalTo: leadingAnchor)
         stripTrailing = strip.trailingAnchor.constraint(equalTo: trailingAnchor)
         stripAboveKeyboard = strip.bottomAnchor.constraint(lessThanOrEqualTo: keyboardLayoutGuide.topAnchor)
-        let chipsCentered = chips.centerXAnchor.constraint(equalTo: strip.centerXAnchor)
-        chipsCentered.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
             stripTop,
@@ -286,35 +399,46 @@ private final class DuoChip: UILabel {
             stripTrailing,
             strip.heightAnchor.constraint(equalToConstant: Self.stripHeight),
 
-            disconnectButton.leadingAnchor.constraint(equalTo: strip.leadingAnchor, constant: 12),
-            disconnectButton.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
-            disconnectButton.heightAnchor.constraint(equalToConstant: 44),
+            buttons.leadingAnchor.constraint(equalTo: strip.leadingAnchor, constant: 16),
+            buttons.trailingAnchor.constraint(equalTo: strip.trailingAnchor, constant: -16),
+            buttons.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
             disconnectButton.widthAnchor.constraint(equalToConstant: 128),
+            disconnectButton.heightAnchor.constraint(equalToConstant: 44),
 
-            statsButton.trailingAnchor.constraint(equalTo: strip.trailingAnchor, constant: -12),
-            statsButton.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
-            statsButton.widthAnchor.constraint(equalToConstant: 44),
-            statsButton.heightAnchor.constraint(equalToConstant: 44),
-
-            keyboardButton.trailingAnchor.constraint(equalTo: statsButton.leadingAnchor, constant: -8),
-            keyboardButton.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
-            keyboardButton.widthAnchor.constraint(equalToConstant: 44),
-            keyboardButton.heightAnchor.constraint(equalToConstant: 44),
-
-            swapButton.trailingAnchor.constraint(equalTo: keyboardButton.leadingAnchor, constant: -8),
-            swapButton.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
-            swapButton.widthAnchor.constraint(equalToConstant: 44),
-            swapButton.heightAnchor.constraint(equalToConstant: 44),
-
-            chipsCentered,
-            chips.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
-            chips.leadingAnchor.constraint(greaterThanOrEqualTo: disconnectButton.trailingAnchor, constant: 8),
-            chips.trailingAnchor.constraint(lessThanOrEqualTo: swapButton.leadingAnchor, constant: -8),
+            chips.topAnchor.constraint(equalTo: strip.bottomAnchor),
+            chips.centerXAnchor.constraint(equalTo: strip.centerXAnchor),
+            chips.widthAnchor.constraint(lessThanOrEqualTo: strip.widthAnchor, constant: -24),
         ])
+
+        for button in [swapButton, lockButton, keyboardButton, statsButton] {
+            // Below required, so the stack view can still collapse a hidden button
+            let width = button.widthAnchor.constraint(equalToConstant: 52)
+            width.priority = .required - 1
+            width.isActive = true
+            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        }
     }
 
     @objc private func swapTapped() {
         onSwapHalves?()
+    }
+
+    @objc private func lockTapped() {
+        onToggleLock?()
+    }
+
+    private func updateLockButton() {
+        let image = rotationLocked
+            ? UIImage(systemName: "lock.rotation")
+            : UIImage(systemName: "lock.open.rotation") ?? UIImage(systemName: "lock.rotation.open")
+        lockButton.setImage(image, for: .normal)
+        lockButton.accessibilityLabel = rotationLocked ? "Unlock rotation" : "Lock rotation"
+        highlight(lockButton, rotationLocked)
+    }
+
+    private func highlight(_ button: UIButton, _ on: Bool) {
+        button.tintColor = on ? DuoStyle.accent : DuoStyle.text
+        button.layer.borderColor = (on ? DuoStyle.accent : DuoStyle.border).cgColor
     }
 
     @objc private func keyboardTapped() {
@@ -329,6 +453,10 @@ private final class DuoChip: UILabel {
     @objc private func statsTapped() {
         chips.isHidden.toggle()
         statsButton.accessibilityLabel = chips.isHidden ? "Show stats" : "Hide stats"
+        highlight(statsButton, !chips.isHidden)
+        // The controller gives up or takes back the chips' row
+        releaseControls()
+        setNeedsLayout()
     }
 
     @objc private func keyboardWillShow() {
@@ -344,8 +472,7 @@ private final class DuoChip: UILabel {
 
     private func updateKeyboardButton() {
         let visible = systemKeyboardVisible || !keys.isHidden
-        keyboardButton.tintColor = visible ? DuoStyle.accent : DuoStyle.text
-        keyboardButton.layer.borderColor = (visible ? DuoStyle.accent : DuoStyle.border).cgColor
+        highlight(keyboardButton, visible)
     }
 
     // MARK: - Disconnect confirmation
@@ -388,7 +515,7 @@ private final class DuoChip: UILabel {
         card.spacing = 12
         card.isLayoutMarginsRelativeArrangement = true
         card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20)
-        card.backgroundColor = DuoStyle.control
+        card.backgroundColor = DuoStyle.card
         card.layer.cornerRadius = 16
         card.translatesAutoresizingMaskIntoConstraints = false
         dim.addSubview(card)
@@ -451,7 +578,7 @@ private final class DuoChip: UILabel {
         lowerBackground.frame = lower
         confirmView?.frame = lower
 
-        let padTop = top + Self.stripHeight
+        let padTop = top + Self.stripHeight + (chips.isHidden ? 0 : Self.chipRowHeight)
         gamepad.frame = CGRect(x: contentInsets.left,
                                y: padTop,
                                width: max(0, bounds.width - contentInsets.left - contentInsets.right),
@@ -523,6 +650,7 @@ private class DuoControl: UIView {
         backgroundColor = DuoStyle.control
         layer.borderWidth = 1
         layer.borderColor = DuoStyle.border.cgColor
+        DuoStyle.addDepth(to: layer)
         isAccessibilityElement = true
         accessibilityTraits = [.button, .allowsDirectInteraction]
     }
@@ -558,7 +686,7 @@ private final class DuoButton: DuoControl {
     }
 
     private func setPressed(_ pressed: Bool) {
-        backgroundColor = pressed ? DuoStyle.border : DuoStyle.control
+        backgroundColor = pressed ? DuoStyle.pressed : DuoStyle.control
         onChange?(pressed)
     }
 
@@ -715,7 +843,7 @@ private final class DuoDPad: DuoControl {
     private func update(_ newFlags: Int32) {
         guard newFlags != flags else { return }
         flags = newFlags
-        shape.fillColor = (flags == 0 ? DuoStyle.control : DuoStyle.border).cgColor
+        shape.fillColor = (flags == 0 ? DuoStyle.control : DuoStyle.pressed).cgColor
         onChange?(flags)
     }
 
@@ -760,7 +888,7 @@ private final class DuoDPad: DuoControl {
     }
 }
 
-/// The Xbox-style pad, laid out after board A of the mockups
+/// The Xbox-style pad: the arrangement of board A of the mockups, spread out to the edges
 private final class DuoGamepadView: UIView {
     var output: DuoGamepadOutput?
     var swapABXY = false {
@@ -774,9 +902,9 @@ private final class DuoGamepadView: UIView {
     private let view = DuoButton("⧉", name: "View")
     private let menu = DuoButton("≡", name: "Menu")
     private let guide = DuoButton("◎", name: "Guide", color: DuoStyle.accent)
-    private let a = DuoButton("A", name: "A", color: UIColor(red: 0.49, green: 0.84, blue: 0.62, alpha: 1))
+    private let a = DuoButton("A", name: "A", color: DuoStyle.green)
     private let b = DuoButton("B", name: "B", color: DuoStyle.danger)
-    private let x = DuoButton("X", name: "X", color: UIColor(red: 0.47, green: 0.66, blue: 1, alpha: 1))
+    private let x = DuoButton("X", name: "X", color: DuoStyle.blue)
     private let y = DuoButton("Y", name: "Y", color: DuoStyle.amber)
     private let leftStick = DuoStick(name: "Left stick")
     private let rightStick = DuoStick(name: "Right stick")
@@ -816,14 +944,8 @@ private final class DuoGamepadView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
 
-        // Positions are fractions of the mockup's 578 x 357 controller area
-        let designWidth: CGFloat = 578
-        let designHeight: CGFloat = 357
-        let scale = min(bounds.width / designWidth, bounds.height / designHeight)
-        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: x / designWidth * bounds.width, y: y / designHeight * bounds.height)
-        }
-        // Nothing is ever smaller than a 44 pt touch target
+        // Sizes are for a 660 x 390 area, and never below a 44 pt touch target
+        let scale = min(bounds.width / 660, bounds.height / 390, 1.2)
         func size(_ value: CGFloat) -> CGFloat {
             max(44, value * scale)
         }
@@ -833,32 +955,47 @@ private final class DuoGamepadView: UIView {
             control.layer.cornerRadius = radius
         }
 
-        let shoulderWidth = size(76)
-        for (button, centerX) in [(lt, 54.0), (lb, 138.0), (rb, 440.0), (rt, 524.0)] {
-            place(button, at(centerX, 32), shoulderWidth, size(40), radius: 10)
+        // Shoulders in the top corners
+        let edge: CGFloat = 12
+        let shoulderWidth = size(96)
+        let shoulderHeight = size(48)
+        let shoulderY = 4 + shoulderHeight / 2
+        let outer = edge + shoulderWidth / 2
+        let inner = outer + shoulderWidth + 10
+        for (button, centerX) in [(lt, outer), (lb, inner), (rb, bounds.width - inner), (rt, bounds.width - outer)] {
+            place(button, CGPoint(x: centerX, y: shoulderY), shoulderWidth, shoulderHeight, radius: 12)
         }
 
-        place(view, at(261, 103), size(44), size(30), radius: size(30) / 2)
-        place(menu, at(319, 103), size(44), size(30), radius: size(30) / 2)
-        place(guide, at(290, 154), size(48), size(48), radius: size(48) / 2)
+        // Everything else in fractions of the area under them, kept inside it
+        let top = shoulderY + shoulderHeight / 2 + 8
+        func at(_ x: CGFloat, _ y: CGFloat, _ side: CGFloat) -> CGPoint {
+            let half = side / 2
+            return CGPoint(x: min(max(x * bounds.width, edge + half), bounds.width - edge - half),
+                           y: max(min(top + y * (bounds.height - top), bounds.height - half - 4), top + half))
+        }
+
+        let stick = size(140)
+        place(leftStick, at(0.14, 0.30, stick), stick, stick, radius: stick / 2)
+        let cross = size(134)
+        place(dpad, at(0.26, 0.76, cross), cross, cross, radius: 0)
+        let smallStick = size(130)
+        place(rightStick, at(0.69, 0.76, smallStick), smallStick, smallStick, radius: smallStick / 2)
 
         // A diamond that keeps its shape, so the four never overlap
-        let face = size(44)
+        let face = size(60)
         let spread = face * 1.09
-        let middle = at(478, 134)
-        let top = CGPoint(x: middle.x, y: middle.y - spread)
-        let bottom = CGPoint(x: middle.x, y: middle.y + spread)
-        let left = CGPoint(x: middle.x - spread, y: middle.y)
-        let right = CGPoint(x: middle.x + spread, y: middle.y)
+        let middle = at(0.84, 0.34, spread * 2 + face)
         // Same swap as the stock on-screen controls: A with B, X with Y
-        place(swapABXY ? b : a, bottom, face, face, radius: face / 2)
-        place(swapABXY ? a : b, right, face, face, radius: face / 2)
-        place(swapABXY ? y : x, left, face, face, radius: face / 2)
-        place(swapABXY ? x : y, top, face, face, radius: face / 2)
+        place(swapABXY ? b : a, CGPoint(x: middle.x, y: middle.y + spread), face, face, radius: face / 2)
+        place(swapABXY ? a : b, CGPoint(x: middle.x + spread, y: middle.y), face, face, radius: face / 2)
+        place(swapABXY ? y : x, CGPoint(x: middle.x - spread, y: middle.y), face, face, radius: face / 2)
+        place(swapABXY ? x : y, CGPoint(x: middle.x, y: middle.y - spread), face, face, radius: face / 2)
 
-        place(leftStick, at(99, 135), size(130), size(130), radius: size(130) / 2)
-        place(dpad, at(217, 277), size(134), size(134), radius: 0)
-        place(rightStick, at(367, 279), size(122), size(122), radius: size(122) / 2)
+        let small = size(56)
+        let pill = size(44)
+        place(view, CGPoint(x: bounds.width / 2 - 44, y: at(0.5, 0.24, pill).y), small, pill, radius: pill / 2)
+        place(menu, CGPoint(x: bounds.width / 2 + 44, y: at(0.5, 0.24, pill).y), small, pill, radius: pill / 2)
+        place(guide, at(0.5, 0.50, small), small, small, radius: small / 2)
     }
 }
 
@@ -908,7 +1045,7 @@ private final class DuoKey: UIButton {
     }
 
     private func updateColors() {
-        backgroundColor = isHighlighted ? DuoStyle.border : DuoStyle.control
+        backgroundColor = isHighlighted ? DuoStyle.pressed : DuoStyle.control
         layer.borderColor = (isSelected ? DuoStyle.accent : DuoStyle.border).cgColor
     }
 }

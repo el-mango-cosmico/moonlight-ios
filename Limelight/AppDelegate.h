@@ -13,6 +13,11 @@
 @property (strong, nonatomic) UIWindow *window;
 @property (strong, nonatomic) NSString *pcUuidToLoad;
 @property (strong, nonatomic) void (^shortcutCompletionHandler)(BOOL);
+#if !TARGET_OS_TV
+// The only orientation allowed on iPhone Duo's inner display while the stream is split,
+// or 0 to allow them all
+@property (nonatomic) UIInterfaceOrientationMask duoOrientationLock;
+#endif
 
 @property (readonly, strong, nonatomic) NSManagedObjectContext *managedObjectContext;
 @property (readonly, strong, nonatomic) NSManagedObjectModel *managedObjectModel;

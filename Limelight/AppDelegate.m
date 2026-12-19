@@ -193,7 +193,7 @@ static void liLogMessage(const char* format, ...)
     if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
         window.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular &&
         window.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassRegular) {
-        return UIInterfaceOrientationMaskAll;
+        return self.duoOrientationLock != 0 ? self.duoOrientationLock : UIInterfaceOrientationMaskAll;
     }
     return UIInterfaceOrientationMaskLandscape;
 }

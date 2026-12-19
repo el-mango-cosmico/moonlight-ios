@@ -65,7 +65,6 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     // iPhone Duo tabletop layout. The panel is only in the view while in tabletop.
     DuoPoseObserver *_duoPoseObserver;
     DuoControlPanel *_duoPanel;
-    UILabel *_duoStatusLabel;
 #endif
 }
 
@@ -264,22 +263,9 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         [weakSelf updateDuoStats];
     };
 
-    // One small line, only while partly folded, to check the pose on a device. It takes no
-    // touches and sits at the top of the video, away from the controls.
-    _duoStatusLabel = [[UILabel alloc] init];
-    _duoStatusLabel.font = [UIFont monospacedSystemFontOfSize:9 weight:UIFontWeightRegular];
-    _duoStatusLabel.textColor = [UIColor colorWithWhite:1 alpha:0.7];
-    _duoStatusLabel.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.5];
-    _duoStatusLabel.hidden = YES;
-    _duoStatusLabel.isAccessibilityElement = NO;
-    [self.view addSubview:_duoStatusLabel];
-
     _duoPoseObserver = [[DuoPoseObserver alloc] initWithFrame:self.view.bounds];
     _duoPoseObserver.onChange = ^{
         [weakSelf duoPoseChanged];
-    };
-    _duoPoseObserver.onStatus = ^{
-        [weakSelf duoStatusChanged];
     };
     [self.view insertSubview:_duoPoseObserver atIndex:0];
 
@@ -287,13 +273,9 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     _duoPanel.onSwapHalves = ^{
         [weakObserver swapHalves];
     };
-}
-
-- (void)duoStatusChanged {
-    _duoStatusLabel.text = _duoPoseObserver.statusLine;
-    _duoStatusLabel.hidden = _duoStatusLabel.text.length == 0;
-    [self.view bringSubviewToFront:_duoStatusLabel];
-    [self.view setNeedsLayout];
+    _duoPanel.onToggleLock = ^{
+        [weakObserver toggleLock];
+    };
 }
 
 // The panel lays out top to bottom. When the fold runs top to bottom in the window instead,
@@ -326,7 +308,30 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     _duoPanel.contentInsets = UIEdgeInsetsMake(edges[turns], edges[(turns + 3) % 4],
                                                edges[(turns + 2) % 4], edges[(turns + 1) % 4]);
     _duoPanel.followsKeyboard = turns == 0;
-    _duoPanel.canSwap = sideways;
+    _duoPanel.showsSwap = sideways;
+    _duoPanel.canSwap = _duoPoseObserver.canSwap;
+    _duoPanel.rotationLocked = _duoPoseObserver.isLocked;
+}
+
+// While split, the interface stays put, so iOS can't rotate the layout away when the phone
+// is opened flat. The pose observer follows turns from gravity and ends the split.
+- (void)holdDuoOrientation:(BOOL)hold {
+    AppDelegate* delegate = (AppDelegate*)[UIApplication sharedApplication].delegate;
+    if (hold == (delegate.duoOrientationLock != 0)) {
+        return;
+    }
+
+    UIInterfaceOrientationMask mask = 0;
+    if (hold) {
+        if (@available(iOS 16.0, *)) {
+            UIInterfaceOrientation current = self.view.window.windowScene.effectiveGeometry.interfaceOrientation;
+            if (current != UIInterfaceOrientationUnknown) {
+                mask = 1 << current;
+            }
+        }
+    }
+    delegate.duoOrientationLock = mask;
+    [_duoPoseObserver refreshOrientations];
 }
 
 - (void)updateDuoStats {
@@ -354,12 +359,13 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         if (_duoPanel.superview == nil) {
             // viewDidLayoutSubviews sizes and turns it
             [self.view addSubview:_duoPanel];
-            [self.view bringSubviewToFront:_duoStatusLabel];
         }
     }
     else {
         [_duoPanel removeFromSuperview];
     }
+
+    [self holdDuoOrientation:tabletop];
 
     [_streamView setOnScreenControlsSuppressed:tabletop];
 
@@ -427,26 +433,6 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     _spinner.center = inArea(-_stageLabel.bounds.size.height - _spinner.bounds.size.height);
     _tipLabel.center = inArea(areaSize.height * 0.4);
 
-#if !TARGET_OS_TV
-    if (!_duoStatusLabel.hidden) {
-        CGSize size = _duoStatusLabel.intrinsicContentSize;
-        _duoStatusLabel.bounds = CGRectMake(0, 0, size.width, size.height);
-        _duoStatusLabel.transform = turn;
-        if (_duoPanel.superview != nil) {
-            CGPoint top = CGPointMake(CGRectGetMidX(_duoPanel.bounds),
-                                      _duoPanel.contentInsets.top + 2 + size.height / 2);
-            _duoStatusLabel.center = [self.view convertPoint:top fromView:_duoPanel];
-        }
-        else {
-            // Full screen (book pose): the top middle is clear of the on-screen controls.
-            // Go under the stats or warning text if that is showing.
-            CGFloat top = MAX(self.view.safeAreaInsets.top,
-                              _overlayView.hidden ? 0 : CGRectGetMaxY(_overlayView.frame));
-            _duoStatusLabel.center = CGPointMake(CGRectGetMidX(bounds), top + 2 + size.height / 2);
-        }
-    }
-#endif
-
     if (_overlayView != nil) {
         _overlayView.center = CGPointMake(bounds.size.width / 2, _overlayView.frame.size.height / 2);
     }
@@ -462,6 +448,9 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
 #if !TARGET_OS_TV
         // Let go of anything held while the connection is still up
         [_duoPanel releaseControls];
+        // The menus may rotate again, and nothing may hold them from here on
+        _duoPoseObserver.onChange = nil;
+        [self holdDuoOrientation:NO];
 #endif
         [_controllerSupport cleanup];
         [UIApplication sharedApplication].idleTimerDisabled = NO;

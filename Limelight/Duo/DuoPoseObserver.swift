@@ -16,7 +16,12 @@
 //  the fold, that half is standing and gets the video. If not, that half lies flat and the
 //  video goes on the other one. Which side the sensor is on is learned while it stands.
 //
+//  Once split, the layout stays when the phone is opened flat. It ends when the phone is
+//  turned (gravity no longer points from the video to the controls), closed, or the stream
+//  ends. The rotation lock also ignores turning.
+//
 //  APIs, checked against developer.apple.com: UIHingeInteraction(updateHandler:),
+//  UIHingeInteraction.Update.hinge, UIHinge.angle and .status,
 //  UIView.reservedRegions(kind:options:), UIView.ReservedRegion.frame and .isActive,
 //  CMMotionManager.deviceMotionBody, CMDeviceMotion.gravity
 //
@@ -33,12 +38,12 @@ import UIKit
     /// Quarter turns clockwise that put the video at the top of the layout on the right half:
     /// 0 top, 1 right, 2 bottom, 3 left.
     @objc private(set) var videoTurns = 0
-    /// Gravity and the chosen pose, nil unless the device is partly folded
-    @objc private(set) var statusLine: String?
-    /// Called on the main queue after `isTabletop`, `foldFrame` or `videoTurns` changes
+    /// Keeps the split as it is, however the phone is turned
+    @objc private(set) var isLocked = false
+    /// Swapping halves corrects a wrong guess, so it needs a folded, unlocked phone
+    @objc private(set) var canSwap = false
+    /// Called on the main queue after any of the above changes
     @objc var onChange: (() -> Void)?
-    /// Called on the main queue after `statusLine` changes
-    @objc var onStatus: (() -> Void)?
 
     /// What gravity says about a partly folded device
     private struct Pose: Equatable {
@@ -59,6 +64,9 @@ import UIKit
     private static let updateInterval: TimeInterval = 0.1
     /// Readings in a row before a new pose replaces the current one, about half a second
     private static let samplesToChange = 5
+    /// Past this hinge angle the phone is being opened flat. The standing half tips back,
+    /// which must not look like the halves trading places.
+    private static let openAngle = CGFloat.pi * 3 / 4
 
     private let motion = CMMotionManager()
     private var gravity: CMAcceleration?
@@ -66,6 +74,12 @@ import UIKit
     private var pose: Pose?
     private var candidate: Pose?
     private var candidateCount = 0
+    private var hingeAngle: CGFloat = 0
+    private var hingeClosed = false
+    /// Our size while folded and split. Closing the phone moves us to a screen of another size.
+    private var splitSize = CGSize.zero
+    /// Readings in a row that show a flat phone has been turned away from the split
+    private var turnedCount = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -75,7 +89,9 @@ import UIKit
 
         if #available(iOS 27.1, *) {
             // Apple says not to lay out from hinge updates, so they only trigger a new pass
-            addInteraction(UIHingeInteraction { [weak self] _, _ in
+            addInteraction(UIHingeInteraction { [weak self] _, update in
+                self?.hingeAngle = update.hinge?.angle ?? 0
+                self?.hingeClosed = update.hinge?.status == .closed
                 self?.setNeedsUpdateConstraints()
                 self?.setNeedsLayout()
             })
@@ -109,10 +125,20 @@ import UIKit
         }
     }
 
+    /// Freezes the split against turning, or releases it
+    @objc func toggleLock() {
+        guard isTabletop else { return }
+        isLocked.toggle()
+        turnedCount = 0
+        evaluate()
+        // Called from a button, not a layout pass, and the layout itself may not change
+        onChange?()
+    }
+
     /// Puts the video on the other half, and remembers what was wrong. Only for a fold that
     /// runs top to bottom in the window; otherwise the interface has already rotated to match.
     @objc func swapHalves() {
-        guard var current = pose, vertical else { return }
+        guard var current = pose, vertical, canSwap else { return }
         current.far.toggle()
         if current.standing {
             // Gravity pointed the wrong way
@@ -172,9 +198,58 @@ import UIKit
         motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
             guard let self, let data, self.motion.isDeviceMotionActive else { return }
             self.gravity = data.gravity
-            self.updatePose()
-            self.evaluate()
+            self.gravityChanged()
         }
+    }
+
+    private var activeDivision: CGRect? {
+        if #available(iOS 27.1, *) {
+            return reservedRegions(kind: .division).first { $0.isActive }?.frame
+        }
+        return nil
+    }
+
+    private func gravityChanged() {
+        guard !isLocked else { return }
+
+        if activeDivision == nil {
+            // Opened flat: turning the phone is the only thing that ends the split
+            candidate = nil
+            turnedCount = isTurnedAway ? turnedCount + 1 : 0
+            if turnedCount >= Self.samplesToChange {
+                pose = nil
+            }
+        } else {
+            turnedCount = 0
+            if isTabletop && pose != nil && hingeAngle > Self.openAngle && !isTurnedAway {
+                candidate = nil
+            } else {
+                updatePose()
+            }
+        }
+        evaluate()
+    }
+
+    /// Gravity clearly disagrees with the video being on the upper half. A phone lying nearly
+    /// flat says nothing either way.
+    private var isTurnedAway: Bool {
+        guard let gravity else { return false }
+        let size = hypot(gravity.x, gravity.y)
+        guard size > 0.6 else { return false }
+
+        // Which way is down for this layout, from the video towards the controls, along
+        // this view's axes (x right, y up) for 0 to 3 quarter turns
+        let downs: [(x: Double, y: Double)] = [(0, -1), (-1, 0), (0, 1), (1, 0)]
+        let down = downs[videoTurns]
+        let reversed = videoTurns % 2 != 0 && UserDefaults.standard.bool(forKey: Self.reverseKey)
+        let agreement = (gravity.x * down.x + gravity.y * down.y) / size
+
+        // More than 60 degrees off
+        return (reversed ? -agreement : agreement) < 0.5
+    }
+
+    private static func turns(vertical: Bool, far: Bool) -> Int {
+        vertical ? (far ? 1 : 3) : (far ? 2 : 0)
     }
 
     /// Reads the pose from gravity. CoreMotion's y axis points up this view, x to its right.
@@ -233,18 +308,21 @@ import UIKit
     }
 
     private func evaluate() {
-        var division: CGRect?
-        if #available(iOS 27.1, *) {
-            // Read on every pass, so UIKit tracks the regions and calls us when they change
-            division = reservedRegions(kind: .division).first { $0.isActive }?.frame
-        }
+        // Read on every pass, so UIKit tracks the regions and calls us when they change
+        let division = activeDivision
 
         var tabletop = false
         var fold = CGRect.zero
         var turns = videoTurns
-        var status: String?
 
-        if let division, window != nil {
+        // The split made so far, if it can outlast the fold
+        let kept = isTabletop && window != nil && !hingeClosed && bounds.size == splitSize ? pose : nil
+
+        if let kept, isLocked || division == nil {
+            tabletop = true
+            fold = foldFrame
+            turns = Self.turns(vertical: vertical, far: kept.far)
+        } else if let division, window != nil {
             let isVertical = division.height > division.width
             if isVertical != vertical {
                 // The interface rotated. The last reading is along the old axes, so wait
@@ -259,44 +337,32 @@ import UIKit
             let before = isVertical ? division.minX : division.minY
             let after = isVertical ? bounds.width - division.maxX : bounds.height - division.maxY
             let book = pose?.book ?? false
-            var chosen = book ? "book, full screen" : "halves too small, full screen"
 
             if !book && before >= Self.minimumHalfSize && after >= Self.minimumHalfSize {
                 tabletop = true
                 fold = division
-
                 // Before the first reading: the video on the left or top half
-                let far = pose?.far ?? false
-                turns = isVertical ? (far ? 1 : 3) : (far ? 2 : 0)
-
-                let side = ["top", "right", "bottom", "left"][turns]
-                let sensor = (pose?.standing ?? false) ? "up" : "flat"
-                let reversed = UserDefaults.standard.bool(forKey: Self.reverseKey)
-                chosen = "laptop, video \(side), sensor \(sensor)\(reversed ? ", reversed" : "")"
+                turns = Self.turns(vertical: isVertical, far: pose?.far ?? false)
+                splitSize = bounds.size
             }
-
-            let reading = gravity.map { String(format: "g %+.1f %+.1f %+.1f", $0.x, $0.y, $0.z) } ?? "g none"
-            status = "\(reading) · \(chosen)"
         } else {
             setMotionActive(false)
         }
 
-        let layoutChanged = tabletop != isTabletop || fold != foldFrame || turns != videoTurns
-        let statusChanged = status != statusLine
-        guard layoutChanged || statusChanged else { return }
+        if !tabletop {
+            isLocked = false
+        }
+        let swap = tabletop && division != nil && !isLocked
+
+        guard tabletop != isTabletop || fold != foldFrame || turns != videoTurns || swap != canSwap else { return }
         isTabletop = tabletop
         foldFrame = fold
         videoTurns = turns
-        statusLine = status
+        canSwap = swap
 
         // Don't change the layout from inside a layout or constraint pass
         DispatchQueue.main.async { [weak self] in
-            if layoutChanged {
-                self?.onChange?()
-            }
-            if statusChanged {
-                self?.onStatus?()
-            }
+            self?.onChange?()
         }
     }
 }

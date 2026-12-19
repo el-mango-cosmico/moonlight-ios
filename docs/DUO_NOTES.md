@@ -1,5 +1,20 @@
 # Duo notes
 
+## Split that stays, rotation lock, purple shell (2026-12-18)
+
+- Once split, opening the phone flat keeps the arrangement. It ends when the phone is turned
+  (gravity in the screen's plane above 0.6 g and more than 60 degrees from "video above
+  controls", for about 0.5 s), closed (hinge closed or the view changes size), or the stream
+  ends. A phone lying nearly flat changes nothing.
+- Past a 135 degree hinge angle gravity no longer moves the video, unless it shows a turn.
+- While split the interface orientation is pinned through `AppDelegate.duoOrientationLock`,
+  so iOS can't rotate the layout away. Turns are followed from gravity instead.
+- The lock button in the strip ignores turning until tapped again. The swap button works
+  only while the phone is folded and unlocked.
+- The debug line is gone. The stats chips are hidden until the stats button is on.
+- The panel and keyboard look like a see-through purple shell, drawn in code.
+- **Not run on a device yet.**
+
 ## Automatic laptop split without iOS rotating (2026-12-18)
 
 - On the device, the interface stayed landscape when half folded like a laptop: the fold ran
@@ -18,8 +33,6 @@
   gravity (`DuoGravityReversed`) or the sensor's side.
 - A fold running left to right keeps the top half for video unless gravity clearly says the
   window is upside down.
-- The one-line text at the top of the video is temporary: gravity x, y, z in view axes
-  (y up) and the chosen pose. Remove `statusLine` and `_duoStatusLabel` once confirmed.
 - In every split layout the keyboard button shows the panel's own compact keyboard in place of
   the controller, so it turns with the layout (US layout). The full-screen stream keeps the
   system keyboard.
