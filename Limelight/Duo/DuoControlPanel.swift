@@ -125,7 +125,12 @@ private final class DuoChip: UILabel {
     }
 
     @objc var onDisconnect: (() -> Void)?
+    /// Opens or closes the system keyboard. The button only uses it to close one.
     @objc var onToggleKeyboard: (() -> Void)?
+    /// A character typed on our own keyboard, and whether Shift applies to it
+    @objc var onCharacter: ((unichar, Bool) -> Void)?
+    /// A Windows key code going down or up on our own keyboard
+    @objc var onKey: ((Int16, Bool) -> Void)?
     @objc var onSwapHalves: (() -> Void)?
     /// Asks the owner to call `showStats`, about once a second
     @objc var onStatsNeeded: (() -> Void)?
@@ -150,13 +155,18 @@ private final class DuoChip: UILabel {
     private let videoChip = DuoChip()
     private let chips = UIStackView()
     private var statsTimer: Timer?
-    private var keyboardVisible = false
+    private var systemKeyboardVisible = false
     private var confirmView: UIView?
     private let gamepad = DuoGamepadView()
+    /// Takes the controller's place. The system keyboard can't follow a turned layout.
+    private let keys = DuoKeyboardView()
 
     /// Off until the stream is connected, so nothing is sent to the host early
     @objc var inputEnabled = false {
-        didSet { gamepad.isUserInteractionEnabled = inputEnabled }
+        didSet {
+            gamepad.isUserInteractionEnabled = inputEnabled
+            keys.isUserInteractionEnabled = inputEnabled
+        }
     }
 
     @objc init(videoWidth: Int, videoHeight: Int) {
@@ -169,6 +179,11 @@ private final class DuoChip: UILabel {
         addSubview(lowerBackground)
         gamepad.isUserInteractionEnabled = false
         addSubview(gamepad)
+        keys.isHidden = true
+        keys.isUserInteractionEnabled = false
+        keys.onCharacter = { [weak self] character, shift in self?.onCharacter?(character, shift) }
+        keys.onKey = { [weak self] code, down in self?.onKey?(code, down) }
+        addSubview(keys)
         setUpStrip()
 
         let center = NotificationCenter.default
@@ -196,6 +211,16 @@ private final class DuoChip: UILabel {
     /// Lets go of every held control, for when the controls are about to move
     @objc func releaseControls() {
         gamepad.releaseAll()
+        keys.releaseAll()
+    }
+
+    /// Swaps the controller for our keyboard, or back. Either way nothing stays held.
+    private func showKeys(_ shown: Bool) {
+        releaseControls()
+        keys.isHidden = !shown
+        gamepad.isHidden = shown
+        updateKeyboardButton()
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
     }
 
     /// Where the video goes: aspect-fit and centred above the fold
@@ -293,7 +318,12 @@ private final class DuoChip: UILabel {
     }
 
     @objc private func keyboardTapped() {
-        onToggleKeyboard?()
+        // A system keyboard can still be up, from the three-finger tap or from before folding
+        if systemKeyboardVisible {
+            onToggleKeyboard?()
+        } else {
+            showKeys(keys.isHidden)
+        }
     }
 
     @objc private func statsTapped() {
@@ -302,17 +332,18 @@ private final class DuoChip: UILabel {
     }
 
     @objc private func keyboardWillShow() {
-        // The keyboard covers the controller, so nothing may stay held
-        gamepad.releaseAll()
-        setKeyboardVisible(true)
+        // The keyboard covers the controller, so nothing may stay held. Never show two.
+        systemKeyboardVisible = true
+        showKeys(false)
     }
 
     @objc private func keyboardWillHide() {
-        setKeyboardVisible(false)
+        systemKeyboardVisible = false
+        updateKeyboardButton()
     }
 
-    private func setKeyboardVisible(_ visible: Bool) {
-        keyboardVisible = visible
+    private func updateKeyboardButton() {
+        let visible = systemKeyboardVisible || !keys.isHidden
         keyboardButton.tintColor = visible ? DuoStyle.accent : DuoStyle.text
         keyboardButton.layer.borderColor = (visible ? DuoStyle.accent : DuoStyle.border).cgColor
     }
@@ -322,15 +353,15 @@ private final class DuoChip: UILabel {
     // A card on the lower half, rather than a system alert, so it stays under the thumbs
     @objc private func disconnectTapped() {
         guard confirmView == nil else { return }
-        if keyboardVisible {
+        if systemKeyboardVisible {
             onToggleKeyboard?()
         }
+        showKeys(false)
 
         let dim = DuoDimView()
         dim.onEscape = { [weak self] in self?.dismissConfirm() }
         dim.backgroundColor = UIColor.black.withAlphaComponent(0.7)
         dim.accessibilityViewIsModal = true
-        gamepad.releaseAll()
 
         let title = UILabel()
         title.text = "End stream?"
@@ -392,7 +423,7 @@ private final class DuoChip: UILabel {
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         if newWindow == nil {
-            gamepad.releaseAll()
+            showKeys(false)
         }
     }
 
@@ -425,6 +456,7 @@ private final class DuoChip: UILabel {
                                y: padTop,
                                width: max(0, bounds.width - contentInsets.left - contentInsets.right),
                                height: max(0, bounds.height - contentInsets.bottom - padTop))
+        keys.frame = gamepad.frame
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -827,5 +859,216 @@ private final class DuoGamepadView: UIView {
         place(leftStick, at(99, 135), size(130), size(130), radius: size(130) / 2)
         place(dpad, at(217, 277), size(134), size(134), radius: 0)
         place(rightStick, at(367, 279), size(122), size(122), radius: size(122) / 2)
+    }
+}
+
+// MARK: - Keyboard
+
+private final class DuoKey: UIButton {
+    enum Action {
+        /// Typed, the way the system keyboard's characters are
+        case character(unichar)
+        /// A Windows key code, down for as long as it is touched
+        case hold(Int16)
+        /// A modifier: tap to hold it, tap again to let go
+        case latch(Int16)
+        case shift
+        case page
+    }
+
+    let action: Action
+    /// Width relative to a letter key
+    let weight: CGFloat
+
+    init(_ title: String, _ action: Action, name: String? = nil, weight: CGFloat = 1) {
+        self.action = action
+        self.weight = weight
+        super.init(frame: .zero)
+        setTitle(title, for: .normal)
+        setTitleColor(DuoStyle.text, for: .normal)
+        titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel?.adjustsFontSizeToFitWidth = true
+        layer.cornerRadius = 8
+        layer.borderWidth = 1
+        accessibilityLabel = name
+        accessibilityTraits = .keyboardKey
+        updateColors()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override var isHighlighted: Bool {
+        didSet { updateColors() }
+    }
+
+    override var isSelected: Bool {
+        didSet { updateColors() }
+    }
+
+    private func updateColors() {
+        backgroundColor = isHighlighted ? DuoStyle.border : DuoStyle.control
+        layer.borderColor = (isSelected ? DuoStyle.accent : DuoStyle.border).cgColor
+    }
+}
+
+/// A compact keyboard that stays inside the controller half, so it turns with the layout.
+/// US layout, like the system keyboard path it shares. Nothing typed is stored.
+private final class DuoKeyboardView: UIView {
+    var onCharacter: ((unichar, Bool) -> Void)?
+    var onKey: ((Int16, Bool) -> Void)?
+
+    private static let shiftCode: Int16 = 0xA0
+
+    /// Applies to the next key only
+    private let shiftKey = DuoKey("⇧", .shift, name: "Shift", weight: 1.5)
+    private let shiftOnSymbols = DuoKey("⇧", .shift, name: "Shift")
+    private let pageKey = DuoKey("?123", .page, name: "Symbols", weight: 2)
+    private var symbols = false
+    private var shifted = false
+
+    private var topRows: [[DuoKey]] = []
+    private var letterRows: [[DuoKey]] = []
+    private var symbolRows: [[DuoKey]] = []
+    private var bottomRow: [DuoKey] = []
+    /// Keys being held, and whether Shift went down with each
+    private var held: [DuoKey: Bool] = [:]
+
+    private var allKeys: [DuoKey] {
+        (topRows + letterRows + symbolRows + [bottomRow]).flatMap { $0 }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+
+        func characters(_ string: String) -> [DuoKey] {
+            string.utf16.map { DuoKey(String(utf16CodeUnits: [$0], count: 1), .character($0)) }
+        }
+        func backspace(weight: CGFloat = 1) -> DuoKey {
+            DuoKey("⌫", .hold(0x08), name: "Backspace", weight: weight)
+        }
+
+        topRows = [
+            [DuoKey("Esc", .hold(0x1B), name: "Escape"), DuoKey("Tab", .hold(0x09)),
+             DuoKey("Win", .latch(0x5B), name: "Windows"), DuoKey("Ctrl", .latch(0xA2), name: "Control"),
+             DuoKey("Alt", .latch(0xA4)), DuoKey("Del", .hold(0x2E), name: "Forward delete"),
+             DuoKey("←", .hold(0x25), name: "Left arrow"), DuoKey("↑", .hold(0x26), name: "Up arrow"),
+             DuoKey("↓", .hold(0x28), name: "Down arrow"), DuoKey("→", .hold(0x27), name: "Right arrow")],
+            characters("1234567890"),
+        ]
+        letterRows = [
+            characters("qwertyuiop"),
+            characters("asdfghjkl"),
+            [shiftKey] + characters("zxcvbnm") + [backspace(weight: 1.5)],
+        ]
+        symbolRows = [
+            characters("-/:;()$&@\""),
+            characters("[]{}#%^*+="),
+            [shiftOnSymbols] + characters("_\\|~<>`?!'") + [backspace()],
+        ]
+        bottomRow = [pageKey]
+        bottomRow += characters(",")
+        bottomRow.append(DuoKey("space", .hold(0x20), name: "Space", weight: 4))
+        bottomRow += characters(".")
+        bottomRow.append(DuoKey("⏎", .hold(0x0D), name: "Return", weight: 2))
+
+        for key in allKeys {
+            key.addTarget(self, action: #selector(keyDown), for: .touchDown)
+            key.addTarget(self, action: #selector(keyUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+            addSubview(key)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    /// Lets go of every held and latched key, and goes back to plain letters
+    func releaseAll() {
+        Array(held.keys).forEach(keyUp)
+        for key in allKeys where key.isSelected {
+            if case .latch(let code) = key.action {
+                key.isSelected = false
+                onKey?(code, false)
+            }
+        }
+        setShift(false)
+        setSymbols(false)
+    }
+
+    private func setShift(_ on: Bool) {
+        guard on != shifted else { return }
+        shifted = on
+        shiftKey.isSelected = on
+        shiftOnSymbols.isSelected = on
+        for key in letterRows.flatMap({ $0 }) {
+            if case .character = key.action, let title = key.title(for: .normal) {
+                key.setTitle(on ? title.uppercased() : title.lowercased(), for: .normal)
+            }
+        }
+    }
+
+    private func setSymbols(_ on: Bool) {
+        guard on != symbols else { return }
+        symbols = on
+        pageKey.setTitle(on ? "ABC" : "?123", for: .normal)
+        pageKey.accessibilityLabel = on ? "Letters" : "Symbols"
+        setNeedsLayout()
+    }
+
+    @objc private func keyDown(_ key: DuoKey) {
+        switch key.action {
+        case .character(let character):
+            onCharacter?(character, shifted)
+            setShift(false)
+        case .hold(let code):
+            guard held[key] == nil else { return }
+            held[key] = shifted
+            if shifted {
+                onKey?(Self.shiftCode, true)
+                setShift(false)
+            }
+            onKey?(code, true)
+        case .latch(let code):
+            key.isSelected.toggle()
+            onKey?(code, key.isSelected)
+        case .shift:
+            setShift(!shifted)
+        case .page:
+            setSymbols(!symbols)
+        }
+    }
+
+    @objc private func keyUp(_ key: DuoKey) {
+        guard let withShift = held.removeValue(forKey: key) else { return }
+        if case .hold(let code) = key.action {
+            onKey?(code, false)
+        }
+        if withShift {
+            onKey?(Self.shiftCode, false)
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+
+        (symbols ? letterRows : symbolRows).joined().forEach { $0.isHidden = true }
+        let rows = topRows + (symbols ? symbolRows : letterRows) + [bottomRow]
+        let height = min(bounds.height / CGFloat(rows.count), 64)
+        var y = (bounds.height - height * CGFloat(rows.count)) / 2
+
+        for row in rows {
+            // Ten letter widths across; shorter rows are centred
+            let total = row.reduce(0) { $0 + $1.weight }
+            let unit = bounds.width / max(10, total)
+            var x = (bounds.width - unit * total) / 2
+            for key in row {
+                key.isHidden = false
+                key.frame = CGRect(x: x, y: y, width: unit * key.weight, height: height).insetBy(dx: 2, dy: 3)
+                x += unit * key.weight
+            }
+            y += height
+        }
     }
 }

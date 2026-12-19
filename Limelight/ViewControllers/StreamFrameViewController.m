@@ -254,6 +254,12 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     _duoPanel.onToggleKeyboard = ^{
         [weakStreamView toggleKeyboard];
     };
+    _duoPanel.onCharacter = ^(unichar character, BOOL shift) {
+        [weakStreamView typeCharacter:character shift:shift];
+    };
+    _duoPanel.onKey = ^(short keyCode, BOOL down) {
+        [weakStreamView sendKeyCode:keyCode down:down];
+    };
     _duoPanel.onStatsNeeded = ^{
         [weakSelf updateDuoStats];
     };
@@ -453,6 +459,10 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
 - (void)willMoveToParentViewController:(UIViewController *)parent {
     // Only cleanup when we're being destroyed
     if (parent == nil) {
+#if !TARGET_OS_TV
+        // Let go of anything held while the connection is still up
+        [_duoPanel releaseControls];
+#endif
         [_controllerSupport cleanup];
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         [_streamMan stopStream];

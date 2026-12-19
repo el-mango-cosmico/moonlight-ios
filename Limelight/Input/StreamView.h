@@ -37,6 +37,10 @@
 
 #if !TARGET_OS_TV
 - (void) updateCursorLocation:(CGPoint)location isMouse:(BOOL)isMouse;
+// For a keyboard drawn by the app. A character is typed the way the system keyboard's are.
+- (void) typeCharacter:(unichar)character shift:(BOOL)shift;
+// A key going down or up, by Windows key code, sent as KeyboardSupport does
+- (void) sendKeyCode:(short)keyCode down:(BOOL)down;
 #endif
 
 @end

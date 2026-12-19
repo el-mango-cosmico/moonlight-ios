@@ -20,8 +20,12 @@
   window is upside down.
 - The one-line text at the top of the video is temporary: gravity x, y, z in view axes
   (y up) and the chosen pose. Remove `statusLine` and `_duoStatusLabel` once confirmed.
-- Known limits: in a turned layout the system keyboard and alerts still follow the interface,
-  so they appear sideways.
+- In every split layout the keyboard button shows the panel's own compact keyboard in place of
+  the controller, so it turns with the layout (US layout). The full-screen stream keeps the
+  system keyboard.
+- Known limits: in a turned layout alerts, and the system keyboard from the three-finger tap or
+  opened before folding, still follow the interface and appear sideways. The keyboard button
+  closes that system keyboard.
 - **Not run on a device yet.**
 
 ## Rotation fix (2026-12-18): stream stayed sideways in laptop pose

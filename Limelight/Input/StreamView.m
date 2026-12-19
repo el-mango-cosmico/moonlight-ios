@@ -900,6 +900,20 @@
     });
 }
 
+#if !TARGET_OS_TV
+- (void)typeCharacter:(unichar)character shift:(BOOL)shift {
+    struct KeyEvent event = [KeyboardSupport translateKeyEvent:character
+                                            withModifierFlags:shift ? UIKeyModifierShift : 0];
+    if (event.keycode != 0) {
+        [self sendLowLevelEvent:event];
+    }
+}
+
+- (void)sendKeyCode:(short)keyCode down:(BOOL)down {
+    LiSendKeyboardEvent(0x8000 | keyCode, down ? KEY_ACTION_DOWN : KEY_ACTION_UP, 0);
+}
+#endif
+
 - (BOOL)canBecomeFirstResponder {
     return YES;
 }
