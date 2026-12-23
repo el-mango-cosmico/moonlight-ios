@@ -20,6 +20,10 @@
 //  turned (gravity no longer points from the video to the controls), closed, or the stream
 //  ends. The rotation lock also ignores turning.
 //
+//  iOS draws the home bar along the bottom of the interface, not of our turned layout. So a
+//  turned split asks for the interface orientation that has the video at the top, and carries
+//  over to it. If iOS refuses, the turned layout stays.
+//
 //  APIs, checked against developer.apple.com: UIHingeInteraction(updateHandler:),
 //  UIHingeInteraction.Update.hinge, UIHinge.angle and .status,
 //  UIView.reservedRegions(kind:options:), UIView.ReservedRegion.frame and .isActive,
@@ -42,6 +46,8 @@ import UIKit
     @objc private(set) var isLocked = false
     /// Swapping halves corrects a wrong guess, so it needs a folded, unlocked phone
     @objc private(set) var canSwap = false
+    /// A gravity reading stands behind the split, so it is more than the first guess
+    private var isSettled = false
     /// Called on the main queue after any of the above changes
     @objc var onChange: (() -> Void)?
 
@@ -67,6 +73,13 @@ import UIKit
     /// Past this hinge angle the phone is being opened flat. The standing half tips back,
     /// which must not look like the halves trading places.
     private static let openAngle = CGFloat.pi * 3 / 4
+    /// Interface orientations in the order a clockwise quarter turn of the layout goes through
+    private static let clockwise: [UIInterfaceOrientation] = [
+        .portrait, .landscapeRight, .portraitUpsideDown, .landscapeLeft,
+    ]
+    /// Interface turns allowed per split or swap tap: one to get upright, one to correct a
+    /// wrong first guess. Keeps a bad reading from turning the screen back and forth.
+    private static let rotationLimit = 2
 
     private let motion = CMMotionManager()
     private var gravity: CMAcceleration?
@@ -81,6 +94,12 @@ import UIKit
     private var splitSize = CGSize.zero
     /// Readings in a row that show a flat phone has been turned away from the split
     private var turnedCount = 0
+    /// The interface orientation the split is described in
+    private var splitOrientation = UIInterfaceOrientation.unknown
+    private var rotationsLeft = DuoPoseObserver.rotationLimit
+    /// Set once the interface has turned under this split: whether the sensor's half was
+    /// standing when it did, which the swap button needs to know what was guessed wrong
+    private var turnedWhileStanding: Bool?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -114,6 +133,18 @@ import UIKit
         setNeedsUpdateConstraints()
     }
 
+    /// The one orientation to hold the interface to while split, or none when not split:
+    /// the one that puts the video at the top if we may turn there, else the current one
+    @objc var heldOrientations: UIInterfaceOrientationMask {
+        guard isTabletop, let index = Self.clockwise.firstIndex(of: interfaceOrientation) else { return [] }
+        // canSwap means folded and unlocked
+        let turn = isSettled && canSwap && rotationsLeft > 0 ? videoTurns : 0
+        return UIInterfaceOrientationMask(rawValue: 1 << UInt(Self.clockwise[(index + turn) % 4].rawValue))
+    }
+
+    /// The swap button is for layouts where which half is up was a guess
+    @objc var showsSwap: Bool { vertical || turnedWhileStanding != nil }
+
     /// Has UIKit re-read the supported orientations. A landscape lock picked up on the outer
     /// display can otherwise stick on the inner one.
     @objc func refreshOrientations() {
@@ -123,8 +154,19 @@ import UIKit
             let app = UIApplication.shared
             let mask = app.delegate?.application?(app, supportedInterfaceOrientationsFor: window) ?? .all
             // A refusal is fine: the layout does not depend on the interface rotating
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.rotationRefused()
+                }
+            }
         }
+    }
+
+    /// Stops asking for this split, and holds the interface where it is
+    private func rotationRefused() {
+        guard rotationsLeft > 0 else { return }
+        rotationsLeft = 0
+        onChange?()
     }
 
     /// Freezes the split against turning, or releases it
@@ -138,11 +180,18 @@ import UIKit
     }
 
     /// Puts the video on the other half, and remembers what was wrong. Only for a fold that
-    /// runs top to bottom in the window; otherwise the interface has already rotated to match.
+    /// runs top to bottom in the window, or did before we turned the interface.
     @objc func swapHalves() {
-        guard var current = pose, vertical, canSwap else { return }
+        guard var current = pose, showsSwap, canSwap else { return }
         current.far.toggle()
-        if current.standing {
+        if !vertical {
+            // Flip what led to the orientation we turned to
+            let defaults = UserDefaults.standard
+            defaults.set(!defaults.bool(forKey: Self.sensorKey), forKey: Self.sensorKey)
+            if turnedWhileStanding == true {
+                defaults.set(!defaults.bool(forKey: Self.reverseKey), forKey: Self.reverseKey)
+            }
+        } else if current.standing {
             // Gravity pointed the wrong way
             let defaults = UserDefaults.standard
             defaults.set(!defaults.bool(forKey: Self.reverseKey), forKey: Self.reverseKey)
@@ -153,6 +202,7 @@ import UIKit
         }
         pose = current
         candidate = nil
+        rotationsLeft = Self.rotationLimit
         evaluate()
     }
 
@@ -163,8 +213,12 @@ import UIKit
         set { UserDefaults.standard.set(newValue != interfaceFlipped, forKey: Self.sensorKey) }
     }
 
+    private var interfaceOrientation: UIInterfaceOrientation {
+        window?.windowScene?.effectiveGeometry.interfaceOrientation ?? .unknown
+    }
+
     private var interfaceFlipped: Bool {
-        window?.windowScene?.effectiveGeometry.interfaceOrientation == .landscapeRight
+        interfaceOrientation == .landscapeRight
     }
 
     // UIKit tracks reserved regions read here and calls this again when they change
@@ -213,6 +267,12 @@ import UIKit
 
     private func gravityChanged() {
         guard !isLocked else { return }
+
+        // The interface is turning under the split, so this reading's axes are in doubt
+        if isTabletop && interfaceOrientation != splitOrientation {
+            evaluate()
+            return
+        }
 
         if activeDivision == nil || hingeFullyOpen {
             // Opened flat: turning the phone is the only thing that ends the split
@@ -317,13 +377,47 @@ import UIKit
         var fold = CGRect.zero
         var turns = videoTurns
 
+        // Clockwise quarter turns the interface has made under the split
+        var delta = 0
+        if isTabletop && pose != nil && window != nil && !hingeClosed,
+           let from = Self.clockwise.firstIndex(of: splitOrientation),
+           let to = Self.clockwise.firstIndex(of: interfaceOrientation) {
+            delta = (to - from + 4) % 4
+            let transposed = CGSize(width: splitSize.height, height: splitSize.width)
+            // Size and orientation change separately. Wait until they agree.
+            if bounds.size != (delta % 2 == 0 ? splitSize : transposed)
+                && (bounds.size == splitSize || bounds.size == transposed) {
+                return
+            }
+            if bounds.size != (delta % 2 == 0 ? splitSize : transposed) {
+                delta = 0
+            }
+        }
+
         // The split made so far, if it can outlast the fold
         let kept = isTabletop && window != nil && !hingeClosed && bounds.size == splitSize ? pose : nil
 
         // Fully open is not folded, whether or not a division region is still reported
         let flat = division == nil || hingeFullyOpen
 
-        if let kept, isLocked || flat {
+        if delta != 0, var turned = pose {
+            // Carry the split over: the same physical half keeps the video
+            tabletop = true
+            turns = (videoTurns - delta + 4) % 4
+            fold = delta % 2 == 0 ? foldFrame : CGRect(x: foldFrame.minY, y: foldFrame.minX,
+                                                       width: foldFrame.height, height: foldFrame.width)
+            turnedWhileStanding = turnedWhileStanding ?? turned.standing
+            vertical = turns % 2 != 0
+            turned.far = turns == 1 || turns == 2
+            pose = turned
+            candidate = nil
+            // Read along the old axes
+            gravity = nil
+            turnedCount = 0
+            splitSize = bounds.size
+            splitOrientation = interfaceOrientation
+            rotationsLeft = max(rotationsLeft - 1, 0)
+        } else if let kept, isLocked || flat {
             tabletop = true
             fold = foldFrame
             turns = Self.turns(vertical: vertical, far: kept.far)
@@ -349,6 +443,7 @@ import UIKit
                 // Before the first reading: the video on the left or top half
                 turns = Self.turns(vertical: isVertical, far: pose?.far ?? false)
                 splitSize = bounds.size
+                splitOrientation = interfaceOrientation
             }
         } else {
             setMotionActive(false)
@@ -356,14 +451,19 @@ import UIKit
 
         if !tabletop {
             isLocked = false
+            rotationsLeft = Self.rotationLimit
+            turnedWhileStanding = nil
         }
         let swap = tabletop && !flat && !isLocked
+        let settled = tabletop && pose != nil
 
-        guard tabletop != isTabletop || fold != foldFrame || turns != videoTurns || swap != canSwap else { return }
+        guard tabletop != isTabletop || fold != foldFrame || turns != videoTurns || swap != canSwap
+            || settled != isSettled else { return }
         isTabletop = tabletop
         foldFrame = fold
         videoTurns = turns
         canSwap = swap
+        isSettled = settled
 
         // Don't change the layout from inside a layout or constraint pass
         DispatchQueue.main.async { [weak self] in
