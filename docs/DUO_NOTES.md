@@ -5,8 +5,9 @@
 - iOS draws the home bar along the bottom of the interface, and the turned layout turned only
   our views. Once gravity has been read, a turned split now asks for the orientation with the
   video at the top; the split carries over and is then laid out unturned.
-- At most two such turns per split or swap tap. If iOS refuses or ignores the request, the
-  turned layout stays as before, home bar on the side.
+- At most two such turns per split or swap tap, and none after a turn that ended the split
+  within 3 s, until a swap tap. If iOS refuses, the turned layout stays as before, home bar
+  on the side. If iOS neither refuses nor turns, it may draw a scaled window instead.
 - **Not run on a device yet.** Unknown: whether the inner display honors the request,
   especially upside down. `UIRequiresFullScreen` is still set; try removing it if not.
 

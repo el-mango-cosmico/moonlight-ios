@@ -80,6 +80,8 @@ import UIKit
     /// Interface turns allowed per split or swap tap: one to get upright, one to correct a
     /// wrong first guess. Keeps a bad reading from turning the screen back and forth.
     private static let rotationLimit = 2
+    /// A split that ends this soon after we turned the interface was ended by the turn
+    private static let turnSettleTime: CFTimeInterval = 3
 
     private let motion = CMMotionManager()
     private var gravity: CMAcceleration?
@@ -100,6 +102,9 @@ import UIKit
     /// Set once the interface has turned under this split: whether the sensor's half was
     /// standing when it did, which the swap button needs to know what was guessed wrong
     private var turnedWhileStanding: Bool?
+    private var turnedAt: CFTimeInterval?
+    /// Our turn lost the split. Turning again could loop, so only a swap tap retries.
+    private var turnFailed = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -138,7 +143,7 @@ import UIKit
     @objc var heldOrientations: UIInterfaceOrientationMask {
         guard isTabletop, let index = Self.clockwise.firstIndex(of: interfaceOrientation) else { return [] }
         // canSwap means folded and unlocked
-        let turn = isSettled && canSwap && rotationsLeft > 0 ? videoTurns : 0
+        let turn = isSettled && canSwap && rotationsLeft > 0 && !turnFailed ? videoTurns : 0
         return UIInterfaceOrientationMask(rawValue: 1 << UInt(Self.clockwise[(index + turn) % 4].rawValue))
     }
 
@@ -203,6 +208,7 @@ import UIKit
         pose = current
         candidate = nil
         rotationsLeft = Self.rotationLimit
+        turnFailed = false
         evaluate()
     }
 
@@ -331,7 +337,11 @@ import UIKit
 
         let standing = abs(across) > ((pose?.standing ?? false) ? 0.5 : 0.6)
         let far: Bool
-        if !vertical {
+        if !vertical && turnedWhileStanding != nil {
+            // We turned the interface, and the half with video may have been swapped since.
+            // Only clear gravity overrides that: a flat sensor half says nothing.
+            far = abs(across) > 0.75 ? across < 0 : pose?.far ?? false
+        } else if !vertical {
             // The interface has rotated to match, so the top half stands. Only turn over if
             // gravity clearly says the window is upside down, as with Rotation Lock on.
             far = across < -0.75
@@ -417,12 +427,17 @@ import UIKit
             splitSize = bounds.size
             splitOrientation = interfaceOrientation
             rotationsLeft = max(rotationsLeft - 1, 0)
+            turnedAt = CACurrentMediaTime()
         } else if let kept, isLocked || flat {
             tabletop = true
             fold = foldFrame
             turns = Self.turns(vertical: vertical, far: kept.far)
         } else if let division, !flat, window != nil {
             let isVertical = division.height > division.width
+            // Mid-turn the division can still be along the old axes. Don't judge the split by it.
+            if isTabletop && (isVertical ? division.height / bounds.height : division.width / bounds.width) < 0.9 {
+                return
+            }
             if isVertical != vertical {
                 // The interface rotated. The last reading is along the old axes, so wait
                 // for the next one.
@@ -450,6 +465,11 @@ import UIKit
         }
 
         if !tabletop {
+            if isTabletop && !hingeClosed, let turnedAt,
+               CACurrentMediaTime() - turnedAt < Self.turnSettleTime {
+                turnFailed = true
+            }
+            turnedAt = nil
             isLocked = false
             rotationsLeft = Self.rotationLimit
             turnedWhileStanding = nil
