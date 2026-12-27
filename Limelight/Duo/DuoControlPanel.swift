@@ -10,55 +10,26 @@
 import AVFoundation
 import UIKit
 
-/// A see-through purple plastic shell, like the handhelds of old
-private enum DuoStyle {
-    /// Smoked plastic, so light labels stay readable over the tinted shell
-    static let control = color(0x1E0B45, 0.66)
-    static let pressed = color(0xC9A8FF, 0.55)
-    static let border = color(0xD9C6FF, 0.45)
-    static let card = color(0x2E1766)
-    static let accent = color(0x7CF5E4)
-    static let amber = color(0xFFD36E)
-    static let danger = color(0xFFA3AE)
-    static let green = color(0x8BE8AE)
-    static let blue = color(0xA9CBFF)
-    static let text = color(0xF6F1FF)
-
-    static func color(_ rgb: Int, _ alpha: CGFloat = 1) -> UIColor {
-        UIColor(red: CGFloat((rgb >> 16) & 0xFF) / 255,
-                green: CGFloat((rgb >> 8) & 0xFF) / 255,
-                blue: CGFloat(rgb & 0xFF) / 255,
-                alpha: alpha)
-    }
-
-    static func addDepth(to layer: CALayer) {
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.45
-        layer.shadowOffset = CGSize(width: 0, height: 3)
-        layer.shadowRadius = 3
-    }
-
-    static func button(symbol: String?, title: String?, tint: UIColor, border: UIColor = DuoStyle.border) -> UIButton {
-        let button = UIButton(type: .system)
-        if let symbol {
-            button.setImage(UIImage(systemName: symbol), for: .normal)
-        }
-        if let title {
-            button.setTitle(symbol == nil ? title : "  " + title, for: .normal)
-            button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
-        }
-        button.tintColor = tint
-        button.backgroundColor = control
-        button.layer.cornerRadius = 10
-        button.layer.borderWidth = 1
-        button.layer.borderColor = border.cgColor
-        button.translatesAutoresizingMaskIntoConstraints = false
-        return button
-    }
+/// Something that takes its colours again when the theme changes
+private protocol DuoThemed: UIView {
+    func applyTheme()
 }
 
-/// The lower half's background: made-up hardware seen through tinted plastic. All drawn here.
-private final class DuoShellView: UIView {
+/// The lower half's background, as the theme wants it. All drawn here but a theme's picture.
+private final class DuoShellView: UIView, DuoThemed {
+    /// The round controls, which the garden's lines flow around
+    var stones: [CGRect] = [] {
+        didSet {
+            if stones != oldValue && DuoStyle.theme.art == .garden {
+                setNeedsDisplay()
+            }
+        }
+    }
+
+    func applyTheme() {
+        setNeedsDisplay()
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentMode = .redraw
@@ -71,6 +42,87 @@ private final class DuoShellView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext(), bounds.width > 0, bounds.height > 0 else { return }
+        switch DuoStyle.theme.art {
+        case .shell:
+            drawShell(context)
+        case .garden:
+            drawGarden()
+        case .plain:
+            drawPlain()
+        }
+    }
+
+    /// A colour, and the theme's picture filling the half without being stretched
+    private func drawPlain() {
+        DuoStyle.theme.background.setFill()
+        UIRectFill(bounds)
+        guard let image = DuoStyle.theme.image, image.size.width > 0, image.size.height > 0 else { return }
+        let scale = max(bounds.width / image.size.width, bounds.height / image.size.height)
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        image.draw(in: CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                              width: size.width, height: size.height))
+    }
+
+    /// Moss with raked sand flowing across it and around the controls, and a few petals
+    private func drawGarden() {
+        let w = bounds.width, h = bounds.height
+        let sand = DuoTheme.color(0xE3D3AE)
+        let pink = DuoTheme.color(0xF4B9C7)
+        DuoStyle.theme.background.setFill()
+        UIRectFill(bounds)
+
+        /// A slow wave from one side to the other
+        func wave(_ y: CGFloat, _ swell: CGFloat) -> UIBezierPath {
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: 0, y: y))
+            path.addCurve(to: CGPoint(x: w, y: y - swell / 2),
+                          controlPoint1: CGPoint(x: w * 0.3, y: y - swell),
+                          controlPoint2: CGPoint(x: w * 0.65, y: y + swell))
+            return path
+        }
+
+        // A broad bank of sand along the bottom
+        let bank = wave(h * 0.86, h * 0.22)
+        bank.addLine(to: CGPoint(x: w, y: h))
+        bank.addLine(to: CGPoint(x: 0, y: h))
+        bank.close()
+        sand.withAlphaComponent(0.2).setFill()
+        bank.fill()
+
+        sand.withAlphaComponent(0.2).setStroke()
+        for index in 0..<9 {
+            let line = wave(h * (0.1 + 0.09 * CGFloat(index)), h * 0.18)
+            line.lineWidth = 1.5
+            line.stroke()
+        }
+
+        // Each control sits like a stone, in clear moss ringed by the rake
+        for stone in stones {
+            let center = CGPoint(x: stone.midX, y: stone.midY)
+            let radius = max(stone.width, stone.height) / 2
+            func circle(_ radius: CGFloat) -> UIBezierPath {
+                UIBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius,
+                                            width: radius * 2, height: radius * 2))
+            }
+            DuoStyle.theme.background.setFill()
+            circle(radius + 24).fill()
+            for ring in 0..<3 {
+                sand.withAlphaComponent(0.34 - 0.09 * CGFloat(ring)).setStroke()
+                let path = circle(radius + 8 + 8 * CGFloat(ring))
+                path.lineWidth = 1.5
+                path.stroke()
+            }
+        }
+
+        for (x, y, size) in [(0.05, 0.9, 16.0), (0.09, 0.82, 9.0), (0.46, 0.93, 11.0),
+                             (0.93, 0.86, 14.0), (0.89, 0.94, 8.0), (0.96, 0.08, 10.0)] as [(CGFloat, CGFloat, CGFloat)] {
+            pink.withAlphaComponent(0.75).setFill()
+            UIBezierPath(ovalIn: CGRect(x: w * x, y: h * y, width: size, height: size * 0.72)).fill()
+        }
+    }
+
+    /// Made-up hardware seen through tinted plastic
+    private func drawShell(_ context: CGContext) {
         let w = bounds.width, h = bounds.height
 
         func fill(_ path: UIBezierPath, _ color: UIColor) {
@@ -82,11 +134,11 @@ private final class DuoShellView: UIView {
         }
 
         // Inside of the case, and its circuit board
-        fill(UIBezierPath(rect: bounds), DuoStyle.color(0x160A2B))
-        fill(box(16, 12, w - 32, h - 24, 26), DuoStyle.color(0x281552))
+        fill(UIBezierPath(rect: bounds), DuoTheme.color(0x160A2B))
+        fill(box(16, 12, w - 32, h - 24, 26), DuoTheme.color(0x281552))
 
         // Traces that run across the board and step down on the way
-        DuoStyle.color(0x9A7BE0, 0.45).setStroke()
+        DuoTheme.color(0x9A7BE0, 0.45).setStroke()
         for index in 0..<7 {
             let y = h * (0.12 + 0.12 * CGFloat(index))
             let bend = w * (0.22 + 0.09 * CGFloat(index % 4))
@@ -104,29 +156,29 @@ private final class DuoShellView: UIView {
                      CGRect(x: w * 0.08, y: h * 0.62, width: w * 0.11, height: h * 0.14),
                      CGRect(x: w * 0.76, y: h * 0.12, width: w * 0.10, height: h * 0.12)] {
             for pin in stride(from: chip.minX + 5, to: chip.maxX - 5, by: 9) {
-                fill(box(pin, chip.minY - 5, 4, chip.height + 10, 1), DuoStyle.color(0xB9A6E6, 0.6))
+                fill(box(pin, chip.minY - 5, 4, chip.height + 10, 1), DuoTheme.color(0xB9A6E6, 0.6))
             }
-            fill(UIBezierPath(roundedRect: chip, cornerRadius: 4), DuoStyle.color(0x0C0618))
+            fill(UIBezierPath(roundedRect: chip, cornerRadius: 4), DuoTheme.color(0x0C0618))
         }
 
         // Screw posts in the corners
         for x in [30, w - 30] {
             for y in [28, h - 28] {
-                fill(UIBezierPath(ovalIn: CGRect(x: x - 11, y: y - 11, width: 22, height: 22)), DuoStyle.color(0xBFB2DF, 0.55))
-                fill(box(x - 6, y - 1.5, 12, 3, 1), DuoStyle.color(0x160A2B))
-                fill(box(x - 1.5, y - 6, 3, 12, 1), DuoStyle.color(0x160A2B))
+                fill(UIBezierPath(ovalIn: CGRect(x: x - 11, y: y - 11, width: 22, height: 22)), DuoTheme.color(0xBFB2DF, 0.55))
+                fill(box(x - 6, y - 1.5, 12, 3, 1), DuoTheme.color(0x160A2B))
+                fill(box(x - 1.5, y - 6, 3, 12, 1), DuoTheme.color(0x160A2B))
             }
         }
 
         // The tinted plastic over all of it
-        let tint = [DuoStyle.color(0x9A62F0, 0.66).cgColor, DuoStyle.color(0x4B22A0, 0.74).cgColor] as CFArray
+        let tint = [DuoTheme.color(0x9A62F0, 0.66).cgColor, DuoTheme.color(0x4B22A0, 0.74).cgColor] as CFArray
         if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: tint, locations: nil) {
             context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: w * 0.3, y: h), options: [])
         }
 
         // Speaker slots moulded into the shell, a glint across it, and the lit top edge
         for index in 0..<4 {
-            fill(box(w - 92 + CGFloat(index) * 14, h - 24, 7, 14, 3.5), DuoStyle.color(0x160A2B, 0.6))
+            fill(box(w - 92 + CGFloat(index) * 14, h - 24, 7, 14, 3.5), DuoTheme.color(0x160A2B, 0.6))
         }
         let glint = UIBezierPath()
         glint.move(to: CGPoint(x: w * 0.08, y: 0))
@@ -149,14 +201,13 @@ private final class DuoDimView: UIView {
     }
 }
 
-private final class DuoChip: UILabel {
+private final class DuoChip: UILabel, DuoThemed {
     override init(frame: CGRect) {
         super.init(frame: frame)
         font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         textAlignment = .center
         adjustsFontSizeToFitWidth = true
         minimumScaleFactor = 0.6
-        layer.cornerRadius = 6
         layer.masksToBounds = true
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         show("–")
@@ -174,12 +225,23 @@ private final class DuoChip: UILabel {
     /// What the number is, for VoiceOver
     var name = ""
 
-    func show(_ value: String, warning: Bool = false, color: UIColor = DuoStyle.text) {
+    private var warning = false
+    private var accented = false
+
+    func show(_ value: String, warning: Bool = false, accented: Bool = false) {
         text = value
+        self.warning = warning
+        self.accented = accented
         accessibilityLabel = name
         accessibilityValue = warning ? value + ", warning" : value
-        textColor = warning ? DuoStyle.amber : color
+        applyTheme()
+    }
+
+    func applyTheme() {
+        // A warning sits on black, so it keeps the light amber
+        textColor = warning ? DuoTheme.color(0xFFD36E) : accented ? DuoStyle.accent : DuoStyle.text
         backgroundColor = warning ? UIColor.black.withAlphaComponent(0.7) : DuoStyle.control
+        layer.cornerRadius = DuoStyle.radius(CGSize(width: 24, height: 24), 6)
     }
 }
 
@@ -241,17 +303,15 @@ private final class DuoChip: UILabel {
     private var stripLeading: NSLayoutConstraint!
     private var stripTrailing: NSLayoutConstraint!
     private var stripAboveKeyboard: NSLayoutConstraint!
-    private let disconnectButton = DuoStyle.button(symbol: "power", title: "Disconnect",
-                                                   tint: DuoStyle.danger,
-                                                   border: DuoStyle.danger.withAlphaComponent(0.6))
-    private let keyboardButton = DuoStyle.button(symbol: "keyboard", title: nil, tint: DuoStyle.text)
-    private let statsButton = DuoStyle.button(symbol: "chart.bar", title: nil, tint: DuoStyle.text)
-    private let swapButton = DuoStyle.button(symbol: "arrow.up.arrow.down", title: nil, tint: DuoStyle.text)
-    private let lockButton = DuoStyle.button(symbol: nil, title: nil, tint: DuoStyle.text)
-    /// Turns dragging the controls on and off
-    private let editButton = DuoStyle.button(symbol: "arrow.up.and.down.and.arrow.left.and.right",
-                                             title: nil, tint: DuoStyle.text)
-    private let resetButton = DuoStyle.button(symbol: "arrow.counterclockwise", title: nil, tint: DuoStyle.amber)
+    private let disconnectButton = DuoStyle.button(symbol: "power", title: "Disconnect")
+    private let keyboardButton = DuoStyle.button(symbol: "keyboard", title: nil)
+    /// Opens the settings. While the controls are being moved it ends that instead.
+    private let settingsButton = DuoStyle.button(symbol: "gearshape", title: nil)
+    private var settingsView: DuoSettingsView?
+    private var previewBar: DuoPreviewBar?
+    /// The theme being tried, and its file if it was just imported
+    private var previewed: (theme: DuoTheme, file: Data?)?
+    private let importer = DuoThemeImporter()
     private let fpsChip = DuoChip()
     private let latencyChip = DuoChip()
     private let dropChip = DuoChip()
@@ -269,10 +329,10 @@ private final class DuoChip: UILabel {
         didSet {
             gamepad.isUserInteractionEnabled = inputEnabled
             keys.isUserInteractionEnabled = inputEnabled
-            editButton.isEnabled = inputEnabled
             if !inputEnabled {
                 setEditing(false)
             }
+            refreshSettings()
         }
     }
 
@@ -291,6 +351,14 @@ private final class DuoChip: UILabel {
         keys.onKey = { [weak self] code, down in self?.onKey?(code, down) }
         addSubview(keys)
         setUpStrip()
+        setUpImporter()
+        gamepad.onArranged = { [weak self] frames in
+            guard let self else { return }
+            let dx = self.gamepad.frame.minX - self.lowerBackground.frame.minX
+            let dy = self.gamepad.frame.minY - self.lowerBackground.frame.minY
+            self.lowerBackground.stones = frames.map { $0.offsetBy(dx: dx, dy: dy) }
+        }
+        show(DuoThemeStore.current())
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(keyboardWillShow),
@@ -309,19 +377,28 @@ private final class DuoChip: UILabel {
         gamepad.swapABXY = swapABXY
     }
 
-    /// The swap button only makes sense while the owner has turned the panel
+    /// Swapping only makes sense while the owner has turned the panel
     @objc var showsSwap = false {
-        didSet { swapButton.isHidden = !showsSwap }
+        didSet {
+            if showsSwap != oldValue { refreshSettings() }
+        }
     }
 
     /// Off while the phone is flat or the rotation is locked
     @objc var canSwap = false {
-        didSet { swapButton.isEnabled = canSwap }
+        didSet {
+            if canSwap != oldValue { refreshSettings() }
+        }
     }
 
     @objc var rotationLocked = false {
-        didSet { updateLockButton() }
+        didSet {
+            if rotationLocked != oldValue { refreshSettings() }
+        }
     }
+
+    /// A picker or alert has closed
+    @objc var onDialogClosed: (() -> Void)?
 
     /// Turns the mouse pad's touches into mouse input. The owner supplies upstream's handler.
     @objc var mouseHandler: UIResponder? {
@@ -354,7 +431,7 @@ private final class DuoChip: UILabel {
     }
 
     @objc func showStats(fps: Float, latencyMs: Int, droppedPercent: Float, height: Int, codec: String) {
-        fpsChip.show(String(format: "%.0f fps", fps), color: DuoStyle.accent)
+        fpsChip.show(String(format: "%.0f fps", fps), accented: true)
         latencyChip.show(latencyMs < 0 ? "– ms" : "\(latencyMs) ms",
                          warning: latencyMs > Self.latencyWarningMs)
         dropChip.show(String(format: "%.1f%% drop", droppedPercent),
@@ -380,27 +457,13 @@ private final class DuoChip: UILabel {
 
         disconnectButton.accessibilityLabel = "Disconnect"
         keyboardButton.accessibilityLabel = "Keyboard"
-        statsButton.accessibilityLabel = "Show stats"
-        swapButton.accessibilityLabel = "Swap video and controls"
-        swapButton.isHidden = !showsSwap
-        swapButton.isEnabled = canSwap
-        updateLockButton()
-        editButton.accessibilityLabel = "Move controls"
-        editButton.isEnabled = inputEnabled
-        resetButton.accessibilityLabel = "Reset control positions"
-        resetButton.isHidden = true
-        editButton.addTarget(self, action: #selector(editTapped), for: .touchUpInside)
-        resetButton.addTarget(self, action: #selector(resetTapped), for: .touchUpInside)
+        settingsButton.accessibilityLabel = "Settings"
         disconnectButton.addTarget(self, action: #selector(disconnectTapped), for: .touchUpInside)
         keyboardButton.addTarget(self, action: #selector(keyboardTapped), for: .touchUpInside)
-        statsButton.addTarget(self, action: #selector(statsTapped), for: .touchUpInside)
-        swapButton.addTarget(self, action: #selector(swapTapped), for: .touchUpInside)
-        lockButton.addTarget(self, action: #selector(lockTapped), for: .touchUpInside)
+        settingsButton.addTarget(self, action: #selector(settingsTapped), for: .touchUpInside)
 
         // Spread across the whole strip
-        let buttons = UIStackView(arrangedSubviews: [disconnectButton, swapButton, lockButton,
-                                                     keyboardButton, statsButton,
-                                                     resetButton, editButton])
+        let buttons = UIStackView(arrangedSubviews: [disconnectButton, keyboardButton, settingsButton])
         buttons.distribution = .equalSpacing
         buttons.alignment = .center
         buttons.translatesAutoresizingMaskIntoConstraints = false
@@ -432,20 +495,13 @@ private final class DuoChip: UILabel {
             chips.widthAnchor.constraint(lessThanOrEqualTo: strip.widthAnchor, constant: -24),
         ])
 
-        for button in [swapButton, lockButton, keyboardButton, statsButton, resetButton, editButton] {
-            // Below required, so the stack view can still collapse a hidden button
-            let width = button.widthAnchor.constraint(equalToConstant: 52)
-            width.priority = .required - 1
-            width.isActive = true
+        for button in [keyboardButton, settingsButton] {
+            button.widthAnchor.constraint(equalToConstant: 52).isActive = true
             button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         }
     }
 
-    @objc private func editTapped() {
-        guard !gamepad.isEditing else {
-            setEditing(false)
-            return
-        }
+    private func startMoving() {
         if systemKeyboardVisible {
             onToggleKeyboard?()
         }
@@ -453,42 +509,178 @@ private final class DuoChip: UILabel {
         setEditing(true)
     }
 
-    @objc private func resetTapped() {
-        gamepad.resetLayout()
-    }
-
     private func setEditing(_ editing: Bool) {
         guard editing != gamepad.isEditing else { return }
         gamepad.isEditing = editing
-        resetButton.isHidden = !editing
-        editButton.accessibilityLabel = editing ? "Done moving controls" : "Move controls"
-        highlight(editButton, editing)
+        settingsButton.setImage(UIImage(systemName: editing ? "checkmark" : "gearshape"), for: .normal)
+        settingsButton.accessibilityLabel = editing ? "Done moving controls" : "Settings"
+        highlight(settingsButton, editing)
         UIAccessibility.post(notification: .layoutChanged, argument: nil)
     }
 
-    @objc private func swapTapped() {
-        onSwapHalves?()
-    }
-
-    @objc private func lockTapped() {
-        onToggleLock?()
-    }
-
-    private func updateLockButton() {
-        let image = rotationLocked
-            ? UIImage(systemName: "lock.rotation")
-            : UIImage(systemName: "lock.open.rotation") ?? UIImage(systemName: "lock.rotation.open")
-        lockButton.setImage(image, for: .normal)
-        lockButton.accessibilityLabel = rotationLocked ? "Unlock rotation" : "Lock rotation"
-        highlight(lockButton, rotationLocked)
-    }
-
     private func highlight(_ button: UIButton, _ on: Bool) {
-        button.tintColor = on ? DuoStyle.accent : DuoStyle.text
-        button.layer.borderColor = (on ? DuoStyle.accent : DuoStyle.border).cgColor
+        DuoStyle.paint(button, tint: on ? DuoStyle.accent : nil, border: on ? DuoStyle.accent : nil)
+    }
+
+    // MARK: - Settings and themes
+
+    @objc private func settingsTapped() {
+        if gamepad.isEditing {
+            setEditing(false)
+        } else if settingsView != nil {
+            closeSettings()
+        } else {
+            openSettings()
+        }
+    }
+
+    private func openSettings() {
+        if systemKeyboardVisible {
+            onToggleKeyboard?()
+        }
+        releaseControls()
+        let view = DuoSettingsView()
+        view.onAction = { [weak self] action in self?.handle(action) }
+        addSubview(view)
+        settingsView = view
+        refreshSettings()
+        highlight(settingsButton, true)
+        setNeedsLayout()
+        UIAccessibility.post(notification: .layoutChanged, argument: view)
+    }
+
+    private func closeSettings() {
+        guard let view = settingsView else { return }
+        importer.cancel()
+        view.removeFromSuperview()
+        settingsView = nil
+        highlight(settingsButton, false)
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
+    }
+
+    private func refreshSettings() {
+        guard let settingsView else { return }
+        var themes = DuoTheme.builtIn.map { (id: $0.id, name: $0.name) }
+        if let imported = DuoThemeStore.imported() {
+            themes.append((id: imported.id, name: imported.name))
+        }
+        settingsView.state = DuoSettingsView.State(statsShown: !chips.isHidden, rotationLocked: rotationLocked,
+                                                   showsSwap: showsSwap, canSwap: canSwap,
+                                                   canMove: inputEnabled, themes: themes,
+                                                   themeID: DuoStyle.theme.id)
+    }
+
+    private func handle(_ action: DuoSettingsView.Action) {
+        switch action {
+        case .close:
+            closeSettings()
+        case .stats:
+            toggleStats()
+        case .lock:
+            onToggleLock?()
+        case .swap:
+            onSwapHalves?()
+        case .move:
+            closeSettings()
+            startMoving()
+        case .reset:
+            gamepad.resetLayout()
+        case .theme(let id):
+            let theme = id == DuoTheme.importedID
+                ? DuoThemeStore.imported() : DuoTheme.builtIn.first { $0.id == id }
+            if let theme {
+                preview(theme, file: nil)
+            }
+        case .files:
+            if let owner = owningController {
+                importer.pickFile(from: owner)
+            }
+        case .link:
+            if let owner = owningController {
+                importer.askForLink(from: owner)
+            }
+        case .cancelLoading:
+            importer.cancel()
+        }
+    }
+
+    private func setUpImporter() {
+        importer.onLoading = { [weak self] in self?.settingsView?.showLoading() }
+        importer.onError = { [weak self] message in self?.settingsView?.showError(message) }
+        importer.onDismiss = { [weak self] in self?.onDialogClosed?() }
+        importer.onTheme = { [weak self] theme, file in
+            guard self?.settingsView != nil else { return }
+            self?.preview(theme, file: file)
+        }
+    }
+
+    private var owningController: UIViewController? {
+        var responder: UIResponder? = self
+        while let next = responder?.next {
+            if let controller = next as? UIViewController {
+                return controller
+            }
+            responder = next
+        }
+        return nil
+    }
+
+    /// Shows a theme on the controller, where it can be pressed without reaching the PC,
+    /// until Apply or Cancel
+    private func preview(_ theme: DuoTheme, file: Data?) {
+        closeSettings()
+        showKeys(false)
+        previewed = (theme, file)
+        gamepad.isMuted = true
+        show(theme)
+
+        let bar = DuoPreviewBar(name: theme.name)
+        bar.onApply = { [weak self] in self?.endPreview(apply: true) }
+        bar.onCancel = { [weak self] in self?.endPreview(apply: false) }
+        addSubview(bar)
+        previewBar = bar
+        strip.isHidden = true
+        setNeedsLayout()
+        UIAccessibility.post(notification: .screenChanged, argument: bar)
+    }
+
+    private func endPreview(apply: Bool) {
+        guard let previewed else { return }
+        self.previewed = nil
+        // Let go while still muted
+        releaseControls()
+        gamepad.isMuted = false
+        previewBar?.removeFromSuperview()
+        previewBar = nil
+        strip.isHidden = false
+        let saved = apply && DuoThemeStore.apply(previewed.theme, file: previewed.file)
+        show(saved ? previewed.theme : DuoThemeStore.current())
+        if apply && !saved {
+            openSettings()
+            settingsView?.showError("The theme couldn't be saved.")
+        }
+        UIAccessibility.post(notification: .screenChanged, argument: nil)
+    }
+
+    private func show(_ theme: DuoTheme) {
+        releaseControls()
+        DuoStyle.theme = theme
+
+        func retheme(_ view: UIView) {
+            (view as? DuoThemed)?.applyTheme()
+            view.subviews.forEach(retheme)
+        }
+        retheme(self)
+        DuoStyle.paint(disconnectButton, tint: DuoStyle.danger,
+                       border: DuoStyle.danger.withAlphaComponent(0.6))
+        highlight(settingsButton, false)
+        updateKeyboardButton()
+        gamepad.setNeedsLayout()
+        keys.setNeedsLayout()
     }
 
     @objc private func keyboardTapped() {
+        closeSettings()
         // A system keyboard can still be up, from the three-finger tap or from before folding
         if systemKeyboardVisible {
             onToggleKeyboard?()
@@ -497,10 +689,9 @@ private final class DuoChip: UILabel {
         }
     }
 
-    @objc private func statsTapped() {
+    private func toggleStats() {
         chips.isHidden.toggle()
-        statsButton.accessibilityLabel = chips.isHidden ? "Show stats" : "Hide stats"
-        highlight(statsButton, !chips.isHidden)
+        refreshSettings()
         // The controller gives up or takes back the chips' row
         releaseControls()
         setNeedsLayout()
@@ -530,6 +721,7 @@ private final class DuoChip: UILabel {
         if systemKeyboardVisible {
             onToggleKeyboard?()
         }
+        closeSettings()
         showKeys(false)
 
         let dim = DuoDimView()
@@ -540,16 +732,16 @@ private final class DuoChip: UILabel {
         let title = UILabel()
         title.text = "End stream?"
         title.font = .systemFont(ofSize: 17, weight: .semibold)
-        title.textColor = .white
+        title.textColor = DuoStyle.text
         let message = UILabel()
         message.text = "Your game keeps running on the PC."
         message.font = .systemFont(ofSize: 14)
         message.textColor = DuoStyle.text
         message.numberOfLines = 0
 
-        let keep = DuoStyle.button(symbol: nil, title: "Keep playing", tint: .white)
-        let end = DuoStyle.button(symbol: nil, title: "Disconnect", tint: DuoStyle.danger,
-                                  border: DuoStyle.danger.withAlphaComponent(0.6))
+        let keep = DuoStyle.button(symbol: nil, title: "Keep playing")
+        let end = DuoStyle.button(symbol: nil, title: "Disconnect")
+        DuoStyle.paint(end, tint: DuoStyle.danger, border: DuoStyle.danger.withAlphaComponent(0.6))
         keep.addTarget(self, action: #selector(dismissConfirm), for: .touchUpInside)
         end.addTarget(self, action: #selector(confirmDisconnect), for: .touchUpInside)
 
@@ -597,6 +789,8 @@ private final class DuoChip: UILabel {
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         if newWindow == nil {
+            endPreview(apply: false)
+            closeSettings()
             showKeys(false)
         }
     }
@@ -631,6 +825,9 @@ private final class DuoChip: UILabel {
                                width: max(0, bounds.width - contentInsets.left - contentInsets.right),
                                height: max(0, bounds.height - contentInsets.bottom - padTop))
         keys.frame = gamepad.frame
+        settingsView?.frame = gamepad.frame
+        previewBar?.frame = CGRect(x: contentInsets.left, y: top,
+                                   width: gamepad.frame.width, height: Self.stripHeight)
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -689,8 +886,13 @@ private final class DuoGamepadOutput {
 }
 
 /// A control that knows how to let go
-private class DuoControl: UIView {
+private class DuoControl: UIView, DuoThemed {
     func letGo() {}
+
+    func applyTheme() {
+        backgroundColor = DuoStyle.control
+        showEditing(false)
+    }
 
     /// Marks the control as one that can be dragged
     func showEditing(_ editing: Bool) {
@@ -717,13 +919,15 @@ private final class DuoButton: DuoControl {
     var onChange: ((Bool) -> Void)?
     private var touches = Set<UITouch>()
     private let label = UILabel()
+    private let color: () -> UIColor
 
-    init(_ title: String, name: String, color: UIColor = DuoStyle.text) {
+    init(_ title: String, name: String, color: @escaping () -> UIColor = { DuoStyle.text }) {
+        self.color = color
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         accessibilityLabel = name
         label.text = title
-        label.textColor = color
+        label.textColor = color()
         label.font = .systemFont(ofSize: 16, weight: .semibold)
         label.textAlignment = .center
         addSubview(label)
@@ -736,6 +940,11 @@ private final class DuoButton: DuoControl {
     override func layoutSubviews() {
         super.layoutSubviews()
         label.frame = bounds
+    }
+
+    override func applyTheme() {
+        super.applyTheme()
+        label.textColor = color()
     }
 
     private func setPressed(_ pressed: Bool) {
@@ -811,6 +1020,11 @@ private final class DuoStick: DuoControl {
         }
     }
 
+    override func applyTheme() {
+        super.applyTheme()
+        knob.backgroundColor = DuoStyle.border
+    }
+
     override func letGo() {
         guard touch != nil else { return }
         touch = nil
@@ -874,6 +1088,13 @@ private final class DuoDPad: DuoControl {
         layer.addSublayer(shape)
     }
 
+    // Stays clear: only the cross is filled
+    override func applyTheme() {
+        shape.fillColor = DuoStyle.control.cgColor
+        showEditing(false)
+        setNeedsLayout()
+    }
+
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
     }
@@ -882,15 +1103,19 @@ private final class DuoDPad: DuoControl {
         super.layoutSubviews()
         let w = bounds.width, h = bounds.height
         let a = w / 3, b = w * 2 / 3, c = h / 3, d = h * 2 / 3
-        let path = UIBezierPath()
-        path.move(to: CGPoint(x: a, y: 0))
         let corners: [(CGFloat, CGFloat)] = [(b, 0), (b, c), (w, c), (w, d), (b, d), (b, h),
-                                             (a, h), (a, d), (0, d), (0, c), (a, c)]
-        for point in corners {
-            path.addLine(to: CGPoint(x: point.0, y: point.1))
+                                             (a, h), (a, d), (0, d), (0, c), (a, c), (a, 0)]
+        // Square corners unless the theme rounds them
+        let radius = (DuoStyle.theme.roundness ?? 0) * min(w, h) / 9
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: w / 2, y: 0))
+        for (index, corner) in corners.enumerated() {
+            let next = corners[(index + 1) % corners.count]
+            path.addArc(tangent1End: CGPoint(x: corner.0, y: corner.1),
+                        tangent2End: CGPoint(x: next.0, y: next.1), radius: radius)
         }
-        path.close()
-        shape.path = path.cgPath
+        path.closeSubpath()
+        shape.path = path
     }
 
     private func update(_ newFlags: Int32) {
@@ -958,6 +1183,9 @@ private final class DuoPadEvent: UIEvent {
 /// to move, tap to click, two-finger tap and scroll, long press to drag.
 private final class DuoMousePad: DuoControl {
     var handler: UIResponder?
+    /// While on, touches only show the pressed colour
+    var isMuted = false
+    private var live: UIResponder? { isMuted ? nil : handler }
     private let event = DuoPadEvent()
     private let label = UILabel()
 
@@ -982,24 +1210,29 @@ private final class DuoMousePad: DuoControl {
         label.frame = bounds
     }
 
+    override func applyTheme() {
+        super.applyTheme()
+        label.textColor = DuoStyle.border
+    }
+
     /// Releases a held mouse button and forgets the fingers, without clicking
     override func letGo() {
         guard !event.touches.isEmpty else { return }
         event.touches.removeAll()
         backgroundColor = DuoStyle.control
-        handler?.touchesCancelled([], with: nil)
+        live?.touchesCancelled([], with: nil)
     }
 
     override func touchesBegan(_ began: Set<UITouch>, with _: UIEvent?) {
         event.touches.formUnion(began)
-        backgroundColor = DuoStyle.pressed.withAlphaComponent(0.2)
-        handler?.touchesBegan(began, with: event)
+        backgroundColor = DuoStyle.pressed.withAlphaComponent(DuoStyle.pressed.cgColor.alpha * 0.36)
+        live?.touchesBegan(began, with: event)
     }
 
     override func touchesMoved(_ moved: Set<UITouch>, with _: UIEvent?) {
         let ours = moved.intersection(event.touches)
         if !ours.isEmpty {
-            handler?.touchesMoved(ours, with: event)
+            live?.touchesMoved(ours, with: event)
         }
     }
 
@@ -1007,7 +1240,7 @@ private final class DuoMousePad: DuoControl {
         let ours = ended.intersection(event.touches)
         guard !ours.isEmpty else { return }
         // The handler compares the ended touches with all of them, so remove them after
-        handler?.touchesEnded(ours, with: event)
+        live?.touchesEnded(ours, with: event)
         event.touches.subtract(ours)
         if event.touches.isEmpty {
             backgroundColor = DuoStyle.control
@@ -1025,6 +1258,13 @@ private final class DuoMousePad: DuoControl {
 /// Controls can be dragged elsewhere; those keep their place across launches.
 private final class DuoGamepadView: UIView {
     var output: DuoGamepadOutput?
+    /// Nothing reaches the host while muted, as when previewing a theme
+    var isMuted = false {
+        didSet { mousePad.isMuted = isMuted }
+    }
+    private var live: DuoGamepadOutput? { isMuted ? nil : output }
+    /// Told where the sticks, d-pad and face buttons ended up
+    var onArranged: (([CGRect]) -> Void)?
     var swapABXY = false {
         didSet { setNeedsLayout() }
     }
@@ -1035,11 +1275,11 @@ private final class DuoGamepadView: UIView {
     private let rt = DuoButton("RT", name: "Right trigger")
     private let view = DuoButton("⧉", name: "View")
     private let menu = DuoButton("≡", name: "Menu")
-    private let guide = DuoButton("◎", name: "Guide", color: DuoStyle.accent)
-    private let a = DuoButton("A", name: "A", color: DuoStyle.green)
-    private let b = DuoButton("B", name: "B", color: DuoStyle.danger)
-    private let x = DuoButton("X", name: "X", color: DuoStyle.blue)
-    private let y = DuoButton("Y", name: "Y", color: DuoStyle.amber)
+    private let guide = DuoButton("◎", name: "Guide", color: { DuoStyle.accent })
+    private let a = DuoButton("A", name: "A", color: { DuoStyle.green })
+    private let b = DuoButton("B", name: "B", color: { DuoStyle.danger })
+    private let x = DuoButton("X", name: "X", color: { DuoStyle.blue })
+    private let y = DuoButton("Y", name: "Y", color: { DuoStyle.amber })
     private let leftStick = DuoStick(name: "Left stick")
     private let rightStick = DuoStick(name: "Right stick")
     private let dpad = DuoDPad()
@@ -1078,15 +1318,15 @@ private final class DuoGamepadView: UIView {
                                                  (menu, PLAY_FLAG), (guide, SPECIAL_FLAG), (a, A_FLAG),
                                                  (b, B_FLAG), (x, X_FLAG), (y, Y_FLAG)]
         for (button, flag) in buttonFlags {
-            button.onChange = { [weak self] pressed in self?.output?.set(flag, pressed: pressed) }
+            button.onChange = { [weak self] pressed in self?.live?.set(flag, pressed: pressed) }
         }
-        lt.onChange = { [weak self] pressed in self?.output?.leftTrigger(pressed ? 0xFF : 0) }
-        rt.onChange = { [weak self] pressed in self?.output?.rightTrigger(pressed ? 0xFF : 0) }
-        leftStick.onMove = { [weak self] x, y in self?.output?.stick(left: true, x: x, y: y) }
-        rightStick.onMove = { [weak self] x, y in self?.output?.stick(left: false, x: x, y: y) }
-        leftStick.onClick = { [weak self] pressed in self?.output?.set(LS_CLK_FLAG, pressed: pressed) }
-        rightStick.onClick = { [weak self] pressed in self?.output?.set(RS_CLK_FLAG, pressed: pressed) }
-        dpad.onChange = { [weak self] flags in self?.output?.dpad(flags) }
+        lt.onChange = { [weak self] pressed in self?.live?.leftTrigger(pressed ? 0xFF : 0) }
+        rt.onChange = { [weak self] pressed in self?.live?.rightTrigger(pressed ? 0xFF : 0) }
+        leftStick.onMove = { [weak self] x, y in self?.live?.stick(left: true, x: x, y: y) }
+        rightStick.onMove = { [weak self] x, y in self?.live?.stick(left: false, x: x, y: y) }
+        leftStick.onClick = { [weak self] pressed in self?.live?.set(LS_CLK_FLAG, pressed: pressed) }
+        rightStick.onClick = { [weak self] pressed in self?.live?.set(RS_CLK_FLAG, pressed: pressed) }
+        dpad.onChange = { [weak self] flags in self?.live?.dpad(flags) }
     }
 
     required init?(coder: NSCoder) {
@@ -1189,7 +1429,10 @@ private final class DuoGamepadView: UIView {
         func place(_ control: UIView, _ center: CGPoint, _ width: CGFloat, _ height: CGFloat, radius: CGFloat) {
             control.bounds = CGRect(x: 0, y: 0, width: width, height: height)
             control.center = center
-            control.layer.cornerRadius = radius
+            // Sticks stay round, and the d-pad draws its own shape
+            let fixed = control === leftStick || control === rightStick || control === dpad
+            control.layer.cornerRadius = fixed ? radius : DuoStyle.radius(control.bounds.size, radius,
+                                                                          most: control === mousePad ? 32 : .greatestFiniteMagnitude)
         }
 
         // Shoulders in the top corners
@@ -1251,12 +1494,18 @@ private final class DuoGamepadView: UIView {
             control.center = clamped(CGPoint(x: fraction.x * bounds.width, y: fraction.y * bounds.height),
                                      control.bounds.size)
         }
+
+        // The face buttons are one stone while they are together
+        let faces = [b, x, y].reduce(a.frame) { $0.union($1.frame) }
+        let together = max(faces.width, faces.height) <= face * 4
+        onArranged?([leftStick.frame, rightStick.frame, dpad.frame]
+            + (together ? [faces] : [a.frame, b.frame, x.frame, y.frame]))
     }
 }
 
 // MARK: - Keyboard
 
-private final class DuoKey: UIButton {
+private final class DuoKey: UIButton, DuoThemed {
     enum Action {
         /// Typed, the way the system keyboard's characters are
         case character(unichar)
@@ -1277,14 +1526,23 @@ private final class DuoKey: UIButton {
         self.weight = weight
         super.init(frame: .zero)
         setTitle(title, for: .normal)
-        setTitleColor(DuoStyle.text, for: .normal)
         titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
         titleLabel?.adjustsFontSizeToFitWidth = true
-        layer.cornerRadius = 8
         layer.borderWidth = 1
         accessibilityLabel = name
         accessibilityTraits = .keyboardKey
+        applyTheme()
+    }
+
+    func applyTheme() {
+        setTitleColor(DuoStyle.text, for: .normal)
         updateColors()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = DuoStyle.radius(bounds.size, 8)
     }
 
     required init?(coder: NSCoder) {
