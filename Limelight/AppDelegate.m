@@ -189,11 +189,15 @@ static void liLogMessage(const char* format, ...)
 // shown there as a scaled landscape window when the phone is held upright, which leaves
 // no horizontal fold to lay the stream out around. Everywhere else stays landscape.
 - (UIInterfaceOrientationMask)application:(UIApplication *)application supportedInterfaceOrientationsForWindow:(UIWindow *)window {
+    // Only the Duo split sets this. It holds even if a turned window reports other size classes.
+    if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone && self.duoOrientationLock != 0) {
+        return self.duoOrientationLock;
+    }
     // The inner display is the only phone display that is regular in both dimensions
     if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
         window.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular &&
         window.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassRegular) {
-        return self.duoOrientationLock != 0 ? self.duoOrientationLock : UIInterfaceOrientationMaskAll;
+        return UIInterfaceOrientationMaskAll;
     }
     return UIInterfaceOrientationMaskLandscape;
 }

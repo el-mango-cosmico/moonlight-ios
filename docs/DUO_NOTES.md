@@ -1,5 +1,16 @@
 # Duo notes
 
+## Home bar on the side (2026-12-23)
+
+- iOS draws the home bar along the bottom of the interface, and the turned layout turned only
+  our views. Once gravity has been read, a turned split now asks for the orientation with the
+  video at the top; the split carries over and is then laid out unturned.
+- At most two such turns per split or swap tap, and none after a turn that ended the split
+  within 3 s, until a swap tap. If iOS refuses, the turned layout stays as before, home bar
+  on the side. If iOS neither refuses nor turns, it may draw a scaled window instead.
+- **Not run on a device yet.** Unknown: whether the inner display honors the request,
+  especially upside down. `UIRequiresFullScreen` is still set; try removing it if not.
+
 ## Split that stays, rotation lock, purple shell (2026-12-18)
 
 - Once split, opening the phone flat keeps the arrangement. It ends when the phone is turned
@@ -7,8 +18,9 @@
   controls", for about 0.5 s), closed (hinge closed or the view changes size), or the stream
   ends. A phone lying nearly flat changes nothing.
 - Past a 135 degree hinge angle gravity no longer moves the video, unless it shows a turn.
-- While split the interface orientation is pinned through `AppDelegate.duoOrientationLock`,
-  so iOS can't rotate the layout away. Turns are followed from gravity instead.
+- While split the interface is held to one orientation through
+  `AppDelegate.duoOrientationLock`, so iOS can't rotate the layout away. Turns are followed
+  from gravity instead.
 - The lock button in the strip ignores turning until tapped again. The swap button works
   only while the phone is folded and unlocked.
 - The debug line is gone. The stats chips are hidden until the stats button is on.
@@ -36,7 +48,8 @@
 - In every split layout the keyboard button shows the panel's own compact keyboard in place of
   the controller, so it turns with the layout (US layout). The full-screen stream keeps the
   system keyboard.
-- Known limits: in a turned layout alerts, and the system keyboard from the three-finger tap or
+- Known limits: in a turned layout (only if iOS refuses to turn the interface, see "Home
+  bar" below) alerts, and the system keyboard from the three-finger tap or
   opened before folding, still follow the interface and appear sideways. The keyboard button
   closes that system keyboard.
 - **Not run on a device yet.**

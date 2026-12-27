@@ -308,27 +308,19 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     _duoPanel.contentInsets = UIEdgeInsetsMake(edges[turns], edges[(turns + 3) % 4],
                                                edges[(turns + 2) % 4], edges[(turns + 1) % 4]);
     _duoPanel.followsKeyboard = turns == 0;
-    _duoPanel.showsSwap = sideways;
+    _duoPanel.showsSwap = _duoPoseObserver.showsSwap;
     _duoPanel.canSwap = _duoPoseObserver.canSwap;
     _duoPanel.rotationLocked = _duoPoseObserver.isLocked;
 }
 
-// While split, the interface stays put, so iOS can't rotate the layout away when the phone
-// is opened flat. The pose observer follows turns from gravity and ends the split.
+// While split, the interface is held to one orientation, so iOS can't rotate the layout away
+// when the phone is opened flat. The pose observer picks it, follows turns from gravity and
+// ends the split.
 - (void)holdDuoOrientation:(BOOL)hold {
     AppDelegate* delegate = (AppDelegate*)[UIApplication sharedApplication].delegate;
-    if (hold == (delegate.duoOrientationLock != 0)) {
+    UIInterfaceOrientationMask mask = hold ? _duoPoseObserver.heldOrientations : 0;
+    if (mask == delegate.duoOrientationLock) {
         return;
-    }
-
-    UIInterfaceOrientationMask mask = 0;
-    if (hold) {
-        if (@available(iOS 16.0, *)) {
-            UIInterfaceOrientation current = self.view.window.windowScene.effectiveGeometry.interfaceOrientation;
-            if (current != UIInterfaceOrientationUnknown) {
-                mask = 1 << current;
-            }
-        }
     }
     delegate.duoOrientationLock = mask;
     [_duoPoseObserver refreshOrientations];
