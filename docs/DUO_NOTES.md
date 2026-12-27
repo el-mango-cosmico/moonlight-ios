@@ -1,9 +1,20 @@
 # Duo notes
 
+## Mouse pad (2026-12-26)
+
+- The split's controls have a touchpad in the middle. It uses its own `RelativeTouchHandler`,
+  whatever the touch mode setting says: drag to move, tap to click, two-finger tap for right
+  click, two-finger drag to scroll, long press then drag to hold the left button.
+- The handler measures against the stream view, so a swipe on the pad moves the pointer as
+  far as the same swipe on the video. It is given only the pad's own touches.
+- To make room, View, Guide and Menu moved up between the bumpers.
+- The pad can be dragged like the other controls, and stays behind them.
+- **Not run on a device yet.**
+
 ## Movable controls (2026-12-26)
 
-- The strip's move button (four arrows) turns on editing: drag any controller button, stick or
-  the d-pad; nothing is sent to the PC meanwhile. Tap it again to finish. The reset button,
+- The strip's move button (four arrows) turns on editing: drag any controller button, stick,
+  the d-pad or the mouse pad; nothing is sent to the PC meanwhile. Tap it again to finish. The reset button,
   shown only while editing, restores the default arrangement.
 - Saved in `UserDefaults` (`DuoControlLayout`) as fractions of the pad, moved controls only.
   Face buttons are saved by diamond position, so the A/B, X/Y swap setting still applies.

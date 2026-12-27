@@ -323,6 +323,12 @@ private final class DuoChip: UILabel {
         didSet { updateLockButton() }
     }
 
+    /// Turns the mouse pad's touches into mouse input. The owner supplies upstream's handler.
+    @objc var mouseHandler: UIResponder? {
+        get { gamepad.mousePad.handler }
+        set { gamepad.mousePad.handler = newValue }
+    }
+
     /// Lets go of every held control, for when the controls are about to move
     @objc func releaseControls() {
         gamepad.releaseAll()
@@ -941,6 +947,80 @@ private final class DuoDPad: DuoControl {
     }
 }
 
+/// An event that holds only the mouse pad's touches. RelativeTouchHandler counts every
+/// touch on the screen, so a thumb on a stick would otherwise turn a move into a scroll.
+private final class DuoPadEvent: UIEvent {
+    var touches = Set<UITouch>()
+    override var allTouches: Set<UITouch>? { touches }
+}
+
+/// A laptop-style touchpad. The handler does what it does for touches on the video: drag
+/// to move, tap to click, two-finger tap and scroll, long press to drag.
+private final class DuoMousePad: DuoControl {
+    var handler: UIResponder?
+    private let event = DuoPadEvent()
+    private let label = UILabel()
+
+    init() {
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = true
+        accessibilityLabel = "Mouse pad"
+        accessibilityTraits = .allowsDirectInteraction
+        label.text = "MOUSE"
+        label.textColor = DuoStyle.border
+        label.font = .systemFont(ofSize: 12, weight: .semibold)
+        label.textAlignment = .center
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        label.frame = bounds
+    }
+
+    /// Releases a held mouse button and forgets the fingers, without clicking
+    override func letGo() {
+        guard !event.touches.isEmpty else { return }
+        event.touches.removeAll()
+        backgroundColor = DuoStyle.control
+        handler?.touchesCancelled([], with: nil)
+    }
+
+    override func touchesBegan(_ began: Set<UITouch>, with _: UIEvent?) {
+        event.touches.formUnion(began)
+        backgroundColor = DuoStyle.pressed.withAlphaComponent(0.2)
+        handler?.touchesBegan(began, with: event)
+    }
+
+    override func touchesMoved(_ moved: Set<UITouch>, with _: UIEvent?) {
+        let ours = moved.intersection(event.touches)
+        if !ours.isEmpty {
+            handler?.touchesMoved(ours, with: event)
+        }
+    }
+
+    override func touchesEnded(_ ended: Set<UITouch>, with _: UIEvent?) {
+        let ours = ended.intersection(event.touches)
+        guard !ours.isEmpty else { return }
+        // The handler compares the ended touches with all of them, so remove them after
+        handler?.touchesEnded(ours, with: event)
+        event.touches.subtract(ours)
+        if event.touches.isEmpty {
+            backgroundColor = DuoStyle.control
+        }
+    }
+
+    override func touchesCancelled(_ cancelled: Set<UITouch>, with _: UIEvent?) {
+        if !cancelled.isDisjoint(with: event.touches) {
+            letGo()
+        }
+    }
+}
+
 /// The Xbox-style pad: the arrangement of board A of the mockups, spread out to the edges.
 /// Controls can be dragged elsewhere; those keep their place across launches.
 private final class DuoGamepadView: UIView {
@@ -963,9 +1043,11 @@ private final class DuoGamepadView: UIView {
     private let leftStick = DuoStick(name: "Left stick")
     private let rightStick = DuoStick(name: "Right stick")
     private let dpad = DuoDPad()
+    let mousePad = DuoMousePad()
 
+    // The mouse pad goes first, so the buttons stay above it
     private var controls: [DuoControl] {
-        [lt, lb, rb, rt, view, menu, guide, a, b, x, y, leftStick, rightStick, dpad]
+        [mousePad, lt, lb, rb, rt, view, menu, guide, a, b, x, y, leftStick, rightStick, dpad]
     }
 
     private static let layoutKey = "DuoControlLayout"
@@ -1044,6 +1126,7 @@ private final class DuoGamepadView: UIView {
         let names: [(DuoControl, String)] = [
             (lt, "lt"), (lb, "lb"), (rb, "rb"), (rt, "rt"), (view, "view"), (menu, "menu"),
             (guide, "guide"), (leftStick, "leftStick"), (rightStick, "rightStick"), (dpad, "dpad"),
+            (mousePad, "mousePad"),
             (swapABXY ? b : a, "faceBottom"), (swapABXY ? a : b, "faceRight"),
             (swapABXY ? y : x, "faceLeft"), (swapABXY ? x : y, "faceTop"),
         ]
@@ -1067,7 +1150,10 @@ private final class DuoGamepadView: UIView {
         guard let control = controls.filter({ $0.frame.contains(point) })
             .min(by: { distance($0) < distance($1) }) else { return }
         drag = (touch, control, CGSize(width: point.x - control.center.x, height: point.y - control.center.y))
-        bringSubviewToFront(control)
+        // The mouse pad is big, so it stays behind, where it can't bury the buttons
+        if control !== mousePad {
+            bringSubviewToFront(control)
+        }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -1142,11 +1228,22 @@ private final class DuoGamepadView: UIView {
         place(swapABXY ? y : x, CGPoint(x: middle.x - spread, y: middle.y), face, face, radius: face / 2)
         place(swapABXY ? x : y, CGPoint(x: middle.x, y: middle.y - spread), face, face, radius: face / 2)
 
+        // View, Guide and Menu between the bumpers, which leaves the middle to the mouse pad
         let small = size(56)
         let pill = size(44)
-        place(view, CGPoint(x: bounds.width / 2 - 44, y: at(0.5, 0.24, pill).y), small, pill, radius: pill / 2)
-        place(menu, CGPoint(x: bounds.width / 2 + 44, y: at(0.5, 0.24, pill).y), small, pill, radius: pill / 2)
-        place(guide, at(0.5, 0.50, small), small, small, radius: small / 2)
+        let apart = small + 6
+        place(view, CGPoint(x: bounds.width / 2 - apart, y: shoulderY), small, pill, radius: pill / 2)
+        place(guide, CGPoint(x: bounds.width / 2, y: max(shoulderY, small / 2)), small, small, radius: small / 2)
+        place(menu, CGPoint(x: bounds.width / 2 + apart, y: shoulderY), small, pill, radius: pill / 2)
+
+        // The mouse pad fills what is left in the middle: right of the left stick, left of
+        // the face buttons, above the d-pad and the right stick
+        let left = leftStick.frame.maxX + 8
+        let right = middle.x - spread - face / 2 - 8
+        let bottom = min(dpad.frame.minY, rightStick.frame.minY) - 8
+        let width = max(44, right - left)
+        let height = max(44, bottom - top)
+        place(mousePad, CGPoint(x: left + width / 2, y: top + height / 2), width, height, radius: 14)
 
         // Moved controls, over the default arrangement
         for control in controls {
