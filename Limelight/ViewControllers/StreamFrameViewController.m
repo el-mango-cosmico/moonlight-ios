@@ -15,6 +15,7 @@
 
 #if !TARGET_OS_TV
 #import "Moonlight-Swift.h"
+#import "RelativeTouchHandler.h"
 #endif
 
 #include <sys/socket.h>
@@ -244,6 +245,9 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
                                                 videoHeight:self.streamConfig.height];
 
     [_duoPanel attachController:_controllerSupport swapABXY:self.streamConfig.swapABXYButtons];
+    // A touchpad whatever the touch mode setting says. It measures against the stream view,
+    // so a swipe moves the pointer as far as the same swipe on the video.
+    _duoPanel.mouseHandler = [[RelativeTouchHandler alloc] initWithView:_streamView];
 
     __weak typeof(self) weakSelf = self;
     __weak StreamView* weakStreamView = _streamView;
