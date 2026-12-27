@@ -1,5 +1,16 @@
 # Duo notes
 
+## Movable controls (2026-12-26)
+
+- The strip's move button (four arrows) turns on editing: drag any controller button, stick or
+  the d-pad; nothing is sent to the PC meanwhile. Tap it again to finish. The reset button,
+  shown only while editing, restores the default arrangement.
+- Saved in `UserDefaults` (`DuoControlLayout`) as fractions of the pad, moved controls only.
+  Face buttons are saved by diamond position, so the A/B, X/Y swap setting still applies.
+- Controls may overlap. The keyboard can't be rearranged. Upstream has no custom-layout code
+  to reuse.
+- **Not run on a device yet.**
+
 ## Home bar on the side (2026-12-23)
 
 - iOS draws the home bar along the bottom of the interface, and the turned layout turned only

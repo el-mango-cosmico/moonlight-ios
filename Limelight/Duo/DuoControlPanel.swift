@@ -248,6 +248,10 @@ private final class DuoChip: UILabel {
     private let statsButton = DuoStyle.button(symbol: "chart.bar", title: nil, tint: DuoStyle.text)
     private let swapButton = DuoStyle.button(symbol: "arrow.up.arrow.down", title: nil, tint: DuoStyle.text)
     private let lockButton = DuoStyle.button(symbol: nil, title: nil, tint: DuoStyle.text)
+    /// Turns dragging the controls on and off
+    private let editButton = DuoStyle.button(symbol: "arrow.up.and.down.and.arrow.left.and.right",
+                                             title: nil, tint: DuoStyle.text)
+    private let resetButton = DuoStyle.button(symbol: "arrow.counterclockwise", title: nil, tint: DuoStyle.amber)
     private let fpsChip = DuoChip()
     private let latencyChip = DuoChip()
     private let dropChip = DuoChip()
@@ -265,6 +269,10 @@ private final class DuoChip: UILabel {
         didSet {
             gamepad.isUserInteractionEnabled = inputEnabled
             keys.isUserInteractionEnabled = inputEnabled
+            editButton.isEnabled = inputEnabled
+            if !inputEnabled {
+                setEditing(false)
+            }
         }
     }
 
@@ -323,6 +331,7 @@ private final class DuoChip: UILabel {
 
     /// Swaps the controller for our keyboard, or back. Either way nothing stays held.
     private func showKeys(_ shown: Bool) {
+        setEditing(false)
         releaseControls()
         keys.isHidden = !shown
         gamepad.isHidden = shown
@@ -370,6 +379,12 @@ private final class DuoChip: UILabel {
         swapButton.isHidden = !showsSwap
         swapButton.isEnabled = canSwap
         updateLockButton()
+        editButton.accessibilityLabel = "Move controls"
+        editButton.isEnabled = inputEnabled
+        resetButton.accessibilityLabel = "Reset control positions"
+        resetButton.isHidden = true
+        editButton.addTarget(self, action: #selector(editTapped), for: .touchUpInside)
+        resetButton.addTarget(self, action: #selector(resetTapped), for: .touchUpInside)
         disconnectButton.addTarget(self, action: #selector(disconnectTapped), for: .touchUpInside)
         keyboardButton.addTarget(self, action: #selector(keyboardTapped), for: .touchUpInside)
         statsButton.addTarget(self, action: #selector(statsTapped), for: .touchUpInside)
@@ -378,7 +393,8 @@ private final class DuoChip: UILabel {
 
         // Spread across the whole strip
         let buttons = UIStackView(arrangedSubviews: [disconnectButton, swapButton, lockButton,
-                                                     keyboardButton, statsButton])
+                                                     keyboardButton, statsButton,
+                                                     resetButton, editButton])
         buttons.distribution = .equalSpacing
         buttons.alignment = .center
         buttons.translatesAutoresizingMaskIntoConstraints = false
@@ -410,13 +426,38 @@ private final class DuoChip: UILabel {
             chips.widthAnchor.constraint(lessThanOrEqualTo: strip.widthAnchor, constant: -24),
         ])
 
-        for button in [swapButton, lockButton, keyboardButton, statsButton] {
+        for button in [swapButton, lockButton, keyboardButton, statsButton, resetButton, editButton] {
             // Below required, so the stack view can still collapse a hidden button
             let width = button.widthAnchor.constraint(equalToConstant: 52)
             width.priority = .required - 1
             width.isActive = true
             button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         }
+    }
+
+    @objc private func editTapped() {
+        guard !gamepad.isEditing else {
+            setEditing(false)
+            return
+        }
+        if systemKeyboardVisible {
+            onToggleKeyboard?()
+        }
+        showKeys(false)
+        setEditing(true)
+    }
+
+    @objc private func resetTapped() {
+        gamepad.resetLayout()
+    }
+
+    private func setEditing(_ editing: Bool) {
+        guard editing != gamepad.isEditing else { return }
+        gamepad.isEditing = editing
+        resetButton.isHidden = !editing
+        editButton.accessibilityLabel = editing ? "Done moving controls" : "Move controls"
+        highlight(editButton, editing)
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
     }
 
     @objc private func swapTapped() {
@@ -645,6 +686,12 @@ private final class DuoGamepadOutput {
 private class DuoControl: UIView {
     func letGo() {}
 
+    /// Marks the control as one that can be dragged
+    func showEditing(_ editing: Bool) {
+        layer.borderColor = (editing ? DuoStyle.accent : DuoStyle.border).cgColor
+        layer.borderWidth = editing ? 2 : 1
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = DuoStyle.control
@@ -866,6 +913,12 @@ private final class DuoDPad: DuoControl {
         update(0)
     }
 
+    // The cross is a shape, not the layer's border
+    override func showEditing(_ editing: Bool) {
+        shape.strokeColor = (editing ? DuoStyle.accent : DuoStyle.border).cgColor
+        shape.lineWidth = editing ? 2 : 1
+    }
+
     override func touchesBegan(_ began: Set<UITouch>, with event: UIEvent?) {
         guard touch == nil, let first = began.first else { return }
         touch = first
@@ -888,7 +941,8 @@ private final class DuoDPad: DuoControl {
     }
 }
 
-/// The Xbox-style pad: the arrangement of board A of the mockups, spread out to the edges
+/// The Xbox-style pad: the arrangement of board A of the mockups, spread out to the edges.
+/// Controls can be dragged elsewhere; those keep their place across launches.
 private final class DuoGamepadView: UIView {
     var output: DuoGamepadOutput?
     var swapABXY = false {
@@ -912,6 +966,26 @@ private final class DuoGamepadView: UIView {
 
     private var controls: [DuoControl] {
         [lt, lb, rb, rt, view, menu, guide, a, b, x, y, leftStick, rightStick, dpad]
+    }
+
+    private static let layoutKey = "DuoControlLayout"
+
+    /// Where moved controls go: centres as fractions of the pad, so they fit any pad size
+    private var moved = DuoGamepadView.savedLayout()
+    /// The touch dragging a control, and how far from its centre it grabbed
+    private var drag: (touch: UITouch, control: DuoControl, grab: CGSize)?
+
+    /// While on, touches move the controls instead of pressing them
+    var isEditing = false {
+        didSet {
+            guard isEditing != oldValue else { return }
+            releaseAll()
+            for control in controls {
+                // Touches then land on the pad itself, and nothing reaches the host
+                control.isUserInteractionEnabled = !isEditing
+                control.showEditing(isEditing)
+            }
+        }
     }
 
     override init(frame: CGRect) {
@@ -938,7 +1012,84 @@ private final class DuoGamepadView: UIView {
     }
 
     func releaseAll() {
+        endDrag()
         controls.forEach { $0.letGo() }
+    }
+
+    func resetLayout() {
+        drag = nil
+        moved = [:]
+        UserDefaults.standard.removeObject(forKey: Self.layoutKey)
+        setNeedsLayout()
+    }
+
+    private static func savedLayout() -> [String: CGPoint] {
+        let saved = UserDefaults.standard.dictionary(forKey: layoutKey) ?? [:]
+        return saved.compactMapValues { value in
+            guard let pair = value as? [Double], pair.count == 2,
+                  pair.allSatisfy({ $0.isFinite }) else { return nil }
+            return CGPoint(x: pair[0], y: pair[1])
+        }
+    }
+
+    private func endDrag() {
+        guard drag != nil else { return }
+        drag = nil
+        UserDefaults.standard.set(moved.mapValues { [Double($0.x), Double($0.y)] }, forKey: Self.layoutKey)
+    }
+
+    /// The name a control's position is saved under. The face buttons go by their place in
+    /// the diamond, so the A/B, X/Y swap still works after they have been moved.
+    private func slot(of control: DuoControl) -> String {
+        let names: [(DuoControl, String)] = [
+            (lt, "lt"), (lb, "lb"), (rb, "rb"), (rt, "rt"), (view, "view"), (menu, "menu"),
+            (guide, "guide"), (leftStick, "leftStick"), (rightStick, "rightStick"), (dpad, "dpad"),
+            (swapABXY ? b : a, "faceBottom"), (swapABXY ? a : b, "faceRight"),
+            (swapABXY ? y : x, "faceLeft"), (swapABXY ? x : y, "faceTop"),
+        ]
+        return names.first { $0.0 === control }?.1 ?? ""
+    }
+
+    /// Keeps the whole of a control of this size on the pad
+    private func clamped(_ center: CGPoint, _ size: CGSize) -> CGPoint {
+        CGPoint(x: max(size.width / 2, min(center.x, bounds.width - size.width / 2)),
+                y: max(size.height / 2, min(center.y, bounds.height - size.height / 2)))
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isEditing else { return super.touchesBegan(touches, with: event) }
+        guard drag == nil, let touch = touches.first else { return }
+        let point = touch.location(in: self)
+        func distance(_ control: UIView) -> CGFloat {
+            hypot(control.center.x - point.x, control.center.y - point.y)
+        }
+        // Where controls overlap, the one whose centre is nearest
+        guard let control = controls.filter({ $0.frame.contains(point) })
+            .min(by: { distance($0) < distance($1) }) else { return }
+        drag = (touch, control, CGSize(width: point.x - control.center.x, height: point.y - control.center.y))
+        bringSubviewToFront(control)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isEditing else { return super.touchesMoved(touches, with: event) }
+        guard let drag, touches.contains(drag.touch), bounds.width > 0, bounds.height > 0 else { return }
+        let point = drag.touch.location(in: self)
+        let center = clamped(CGPoint(x: point.x - drag.grab.width, y: point.y - drag.grab.height),
+                             drag.control.bounds.size)
+        moved[slot(of: drag.control)] = CGPoint(x: center.x / bounds.width, y: center.y / bounds.height)
+        setNeedsLayout()
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isEditing else { return super.touchesEnded(touches, with: event) }
+        if let drag, touches.contains(drag.touch) {
+            endDrag()
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isEditing else { return super.touchesCancelled(touches, with: event) }
+        touchesEnded(touches, with: event)
     }
 
     override func layoutSubviews() {
@@ -996,6 +1147,13 @@ private final class DuoGamepadView: UIView {
         place(view, CGPoint(x: bounds.width / 2 - 44, y: at(0.5, 0.24, pill).y), small, pill, radius: pill / 2)
         place(menu, CGPoint(x: bounds.width / 2 + 44, y: at(0.5, 0.24, pill).y), small, pill, radius: pill / 2)
         place(guide, at(0.5, 0.50, small), small, small, radius: small / 2)
+
+        // Moved controls, over the default arrangement
+        for control in controls {
+            guard let fraction = moved[slot(of: control)] else { continue }
+            control.center = clamped(CGPoint(x: fraction.x * bounds.width, y: fraction.y * bounds.height),
+                                     control.bounds.size)
+        }
     }
 }
 
