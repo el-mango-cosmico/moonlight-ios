@@ -263,6 +263,10 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     _duoPanel.onKey = ^(short keyCode, BOOL down) {
         [weakStreamView sendKeyCode:keyCode down:down];
     };
+    // The theme picker and link prompt take the keyboard; give it back to the stream
+    _duoPanel.onDialogClosed = ^{
+        [weakStreamView becomeFirstResponder];
+    };
     _duoPanel.onStatsNeeded = ^{
         [weakSelf updateDuoStats];
     };

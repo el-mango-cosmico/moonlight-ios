@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - duo-layout
+      - app/duo-themes
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

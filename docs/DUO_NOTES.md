@@ -1,5 +1,17 @@
 # Duo notes
 
+## Themes (2026-12-27)
+
+- The strip has disconnect, keyboard and settings. Stats, rotation lock, swap (only in a turned
+  layout), move controls, reset and themes are in settings. While moving controls the gear is a
+  check mark that ends it. This replaces the strip buttons named in the entries below.
+- Built in: Default (the purple shell), Zen Garden, Graphite. Imported files: [THEMES.md](THEMES.md),
+  4 MB at most; the one applied is kept in Application Support (`duo-theme.json`).
+- `DuoTheme.swift` (file format, store, colours), `DuoThemeUI.swift` (settings, preview bar,
+  import). `DuoThemeFile` is Codable, so a later theme builder can write the same format.
+- Known limit: in a turned layout the file picker and link prompt appear sideways.
+- **Not run on a device yet.**
+
 ## Mouse pad (2026-12-26)
 
 - The split's controls have a touchpad in the middle. It uses its own `RelativeTouchHandler`,
