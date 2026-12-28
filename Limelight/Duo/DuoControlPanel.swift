@@ -305,6 +305,8 @@ private final class DuoChip: UILabel, DuoThemed {
     private var stripAboveKeyboard: NSLayoutConstraint!
     private let disconnectButton = DuoStyle.button(symbol: "power", title: "Disconnect")
     private let keyboardButton = DuoStyle.button(symbol: "keyboard", title: nil)
+    /// Shows or hides the mouse pad
+    private let mouseButton = DuoStyle.button(symbol: "computermouse", title: nil)
     /// Opens the settings. While the controls are being moved it ends that instead.
     private let settingsButton = DuoStyle.button(symbol: "gearshape", title: nil)
     private var settingsView: DuoSettingsView?
@@ -418,7 +420,19 @@ private final class DuoChip: UILabel, DuoThemed {
         releaseControls()
         keys.isHidden = !shown
         gamepad.isHidden = shown
+        // Only one of the keyboard and the mouse pad is open at a time
+        if shown {
+            showMousePad(false)
+        }
         updateKeyboardButton()
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
+    }
+
+    /// Opens or closes the mouse pad. Closing it lets go of a held mouse button.
+    private func showMousePad(_ shown: Bool) {
+        guard shown != gamepad.showsMousePad else { return }
+        gamepad.showsMousePad = shown
+        highlight(mouseButton, shown)
         UIAccessibility.post(notification: .layoutChanged, argument: nil)
     }
 
@@ -457,13 +471,16 @@ private final class DuoChip: UILabel, DuoThemed {
 
         disconnectButton.accessibilityLabel = "Disconnect"
         keyboardButton.accessibilityLabel = "Keyboard"
+        mouseButton.accessibilityLabel = "Mouse pad"
         settingsButton.accessibilityLabel = "Settings"
         disconnectButton.addTarget(self, action: #selector(disconnectTapped), for: .touchUpInside)
         keyboardButton.addTarget(self, action: #selector(keyboardTapped), for: .touchUpInside)
+        mouseButton.addTarget(self, action: #selector(mouseTapped), for: .touchUpInside)
         settingsButton.addTarget(self, action: #selector(settingsTapped), for: .touchUpInside)
 
         // Spread across the whole strip
-        let buttons = UIStackView(arrangedSubviews: [disconnectButton, keyboardButton, settingsButton])
+        let buttons = UIStackView(arrangedSubviews: [disconnectButton, keyboardButton,
+                                                     mouseButton, settingsButton])
         buttons.distribution = .equalSpacing
         buttons.alignment = .center
         buttons.translatesAutoresizingMaskIntoConstraints = false
@@ -495,7 +512,7 @@ private final class DuoChip: UILabel, DuoThemed {
             chips.widthAnchor.constraint(lessThanOrEqualTo: strip.widthAnchor, constant: -24),
         ])
 
-        for button in [keyboardButton, settingsButton] {
+        for button in [keyboardButton, mouseButton, settingsButton] {
             button.widthAnchor.constraint(equalToConstant: 52).isActive = true
             button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         }
@@ -674,6 +691,7 @@ private final class DuoChip: UILabel, DuoThemed {
         DuoStyle.paint(disconnectButton, tint: DuoStyle.danger,
                        border: DuoStyle.danger.withAlphaComponent(0.6))
         highlight(settingsButton, false)
+        highlight(mouseButton, gamepad.showsMousePad)
         updateKeyboardButton()
         gamepad.setNeedsLayout()
         keys.setNeedsLayout()
@@ -689,6 +707,22 @@ private final class DuoChip: UILabel, DuoThemed {
         }
     }
 
+    @objc private func mouseTapped() {
+        closeSettings()
+        let open = !gamepad.showsMousePad
+        setEditing(false)
+        if open {
+            // The pad is part of the controller, so either keyboard has to make way
+            if systemKeyboardVisible {
+                onToggleKeyboard?()
+            }
+            if !keys.isHidden {
+                showKeys(false)
+            }
+        }
+        showMousePad(open)
+    }
+
     private func toggleStats() {
         chips.isHidden.toggle()
         refreshSettings()
@@ -701,6 +735,7 @@ private final class DuoChip: UILabel, DuoThemed {
         // The keyboard covers the controller, so nothing may stay held. Never show two.
         systemKeyboardVisible = true
         showKeys(false)
+        showMousePad(false)
     }
 
     @objc private func keyboardWillHide() {
@@ -723,6 +758,7 @@ private final class DuoChip: UILabel, DuoThemed {
         }
         closeSettings()
         showKeys(false)
+        showMousePad(false)
 
         let dim = DuoDimView()
         dim.onEscape = { [weak self] in self?.dismissConfirm() }
@@ -792,6 +828,7 @@ private final class DuoChip: UILabel, DuoThemed {
             endPreview(apply: false)
             closeSettings()
             showKeys(false)
+            showMousePad(false)
         }
     }
 
@@ -1285,6 +1322,22 @@ private final class DuoGamepadView: UIView {
     private let dpad = DuoDPad()
     let mousePad = DuoMousePad()
 
+    /// The mouse pad stays out of the way until asked for
+    var showsMousePad = false {
+        didSet {
+            guard showsMousePad != oldValue else { return }
+            if !showsMousePad {
+                mousePad.letGo()
+            }
+            updateMousePad()
+        }
+    }
+
+    /// Also shown while controls are being moved, so that it can be placed
+    private func updateMousePad() {
+        mousePad.isHidden = !(showsMousePad || isEditing)
+    }
+
     // The mouse pad goes first, so the buttons stay above it
     private var controls: [DuoControl] {
         [mousePad, lt, lb, rb, rt, view, menu, guide, a, b, x, y, leftStick, rightStick, dpad]
@@ -1307,12 +1360,14 @@ private final class DuoGamepadView: UIView {
                 control.isUserInteractionEnabled = !isEditing
                 control.showEditing(isEditing)
             }
+            updateMousePad()
         }
     }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         controls.forEach(addSubview)
+        updateMousePad()
 
         let buttonFlags: [(DuoButton, Int32)] = [(lb, LB_FLAG), (rb, RB_FLAG), (view, BACK_FLAG),
                                                  (menu, PLAY_FLAG), (guide, SPECIAL_FLAG), (a, A_FLAG),
