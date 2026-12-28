@@ -245,6 +245,16 @@ private final class DuoChip: UILabel, DuoThemed {
     }
 }
 
+/// Which build this is, as the IPA workflow stamped it, so a screenshot identifies it
+enum DuoBuild {
+    static let label: String = {
+        let info = Bundle.main.infoDictionary
+        guard let commit = info?["DuoBuildCommit"] as? String, !commit.isEmpty,
+              let number = info?["CFBundleVersion"] as? String else { return "local build" }
+        return "b\(number) · \(commit)"
+    }()
+}
+
 /// Covers the whole stream screen, but only its own controls take touches, so the
 /// video above the fold keeps receiving them.
 @objc final class DuoControlPanel: UIView {
@@ -319,6 +329,8 @@ private final class DuoChip: UILabel, DuoThemed {
     private let dropChip = DuoChip()
     private let videoChip = DuoChip()
     private let chips = UIStackView()
+    /// Sits beside Disconnect
+    private let buildChip = DuoChip()
     private var statsTimer: Timer?
     private var systemKeyboardVisible = false
     private var confirmView: UIView?
@@ -487,6 +499,11 @@ private final class DuoChip: UILabel, DuoThemed {
         strip.addSubview(buttons)
         addSubview(chips)
 
+        buildChip.name = "Build"
+        buildChip.show(DuoBuild.label)
+        buildChip.translatesAutoresizingMaskIntoConstraints = false
+        strip.addSubview(buildChip)
+
         // The strip sits just under the fold, and moves up if the keyboard needs the room
         stripTop = strip.topAnchor.constraint(equalTo: topAnchor)
         stripTop.priority = .defaultHigh
@@ -506,6 +523,10 @@ private final class DuoChip: UILabel, DuoThemed {
             buttons.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
             disconnectButton.widthAnchor.constraint(equalToConstant: 128),
             disconnectButton.heightAnchor.constraint(equalToConstant: 44),
+
+            buildChip.leadingAnchor.constraint(equalTo: disconnectButton.trailingAnchor, constant: 6),
+            buildChip.trailingAnchor.constraint(lessThanOrEqualTo: keyboardButton.leadingAnchor, constant: -4),
+            buildChip.centerYAnchor.constraint(equalTo: disconnectButton.centerYAnchor),
 
             chips.topAnchor.constraint(equalTo: strip.bottomAnchor),
             chips.centerXAnchor.constraint(equalTo: strip.centerXAnchor),

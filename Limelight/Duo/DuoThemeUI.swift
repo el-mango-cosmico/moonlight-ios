@@ -140,6 +140,7 @@ final class DuoSettingsView: UIView {
             })
             add([item("Import theme") { [weak self] in self?.show(.source) },
                  item("Close") { [weak self] in self?.onAction?(.close) }])
+            rows.addArrangedSubview(label("Build \(DuoBuild.label)", color: DuoStyle.text))
 
         case .source:
             rows.addArrangedSubview(label("Load the theme from", color: DuoStyle.text))

@@ -1,5 +1,13 @@
 # Duo notes
 
+## Build version on screen (2026-12-28)
+
+- The strip shows `b<run> · <commit>` beside Disconnect, and settings shows it too: the
+  `build-ipa` run number (also the app's `CFBundleVersion`) and the short commit SHA. Nothing is
+  edited by hand. A build made any other way shows "local build".
+- `scripts/duo-sideload.sh` installs the newest green build of `duo-layout`, not of a pull
+  request's branch. For a test build, download its IPA and pass it with `--ipa`.
+
 ## Mouse pad opens like the keyboard (2026-12-28)
 
 - The mouse pad is hidden until the strip's mouse button (next to keyboard) is tapped; tap again
