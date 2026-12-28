@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - duo-layout
+      - app/duo-mouse-pad-toggle # temporary: test build for the pull request, drop before merging
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
