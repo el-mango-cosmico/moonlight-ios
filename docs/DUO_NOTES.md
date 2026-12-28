@@ -1,8 +1,29 @@
 # Duo notes
 
+## Build version on screen (2026-12-28)
+
+- The strip shows `b<run> · <commit>` beside Disconnect, and settings shows it too: the
+  `build-ipa` run number (also the app's `CFBundleVersion`) and the short commit SHA. Nothing is
+  edited by hand. A build made any other way shows "local build".
+- `scripts/duo-sideload.sh` installs the newest green build of `duo-layout`, not of a pull
+  request's branch. For a test build, download its IPA and pass it with `--ipa`.
+
+## Mouse pad opens like the keyboard (2026-12-28)
+
+- The mouse pad is hidden until the strip's mouse button (next to keyboard) is tapped; tap again
+  to hide it. It appears where it was: its default spot, or where it was moved to. This replaces
+  "always shown" in the entries below.
+- One of keyboard and mouse pad is open at a time: opening one closes the other. Our keyboard
+  takes the whole controller; the pad is only a part of it.
+- Like the keyboard it also closes on Disconnect, when the system keyboard comes up, and when the
+  split ends, and it starts closed in a new stream. Turning within the split keeps it open.
+- Move controls shows the pad so it can be placed; afterwards it is open or closed as before.
+- Closing it lets go of a held mouse button. A theme preview shows the pad only if it was open.
+- **Not run on a device yet.**
+
 ## Themes (2026-12-27)
 
-- The strip has disconnect, keyboard and settings. Stats, rotation lock, swap (only in a turned
+- The strip has disconnect, keyboard, mouse pad and settings. Stats, rotation lock, swap (only in a turned
   layout), move controls, reset and themes are in settings. While moving controls the gear is a
   check mark that ends it. This replaces the strip buttons named in the entries below.
 - Built in: Default (the purple shell), Zen Garden, Graphite. Imported files: [THEMES.md](THEMES.md),

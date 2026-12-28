@@ -26,6 +26,8 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>DuoBuildCommit</key>
+	<string>$(DUO_BUILD_COMMIT)</string>
 	<key>GCSupportedGameControllers</key>
 	<array>
 		<dict>
